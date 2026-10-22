@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"net/url"
 )
 
 // RigRequest asks Meshy to auto-rig a humanoid character. Set exactly one of
@@ -148,6 +149,48 @@ func (m *Meshy) Animate(ctx context.Context, req *AnimateRequest) (*GenerateResp
 		return nil, err
 	}
 	return &GenerateResponse{ModelData: data, Format: "glb", URL: url}, nil
+}
+
+// Action is one entry in Meshy's animation library.
+type Action struct {
+	ID          int    `json:"action_id"`
+	Name        string `json:"name"`
+	Category    string `json:"category"`
+	SubCategory string `json:"sub_category"`
+}
+
+// ActionFilter narrows the animation library; empty fields match everything.
+type ActionFilter struct {
+	Search      string
+	Category    string
+	SubCategory string
+}
+
+// Actions lists Meshy's animation library, whose ids Animate takes.
+func (m *Meshy) Actions(ctx context.Context, apiKey string, filter ActionFilter) ([]Action, error) {
+	if apiKey == "" {
+		return nil, fmt.Errorf("no API key provided for meshy")
+	}
+	query := url.Values{}
+	for key, value := range map[string]string{
+		"search":       filter.Search,
+		"category":     filter.Category,
+		"sub_category": filter.SubCategory,
+	} {
+		if value != "" {
+			query.Set(key, value)
+		}
+	}
+	libraryURL := m.baseURL() + "/openapi/v1/animations/library"
+	if len(query) > 0 {
+		libraryURL += "?" + query.Encode()
+	}
+
+	var actions []Action
+	if err := getJSON(ctx, m.httpClient(), libraryURL, m.headers(apiKey), &actions); err != nil {
+		return nil, fmt.Errorf("listing animation library: %w", err)
+	}
+	return actions, nil
 }
 
 // createTask posts a Meshy task and returns its id.
