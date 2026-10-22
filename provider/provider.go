@@ -18,7 +18,8 @@ type GenerateRequest struct {
 	// FaceCountSet reports whether FaceCount came from the user rather than the
 	// CLI default.
 	FaceCountSet bool
-	PBR          bool // request PBR material maps
+	PBR          bool   // request PBR material maps
+	Topology     string // "triangle" or "quad"; empty keeps the provider default
 }
 
 // GenerateResponse holds the result of a mesh generation request.

@@ -79,7 +79,9 @@ func (m *Meshy) Submit(ctx context.Context, req *GenerateRequest) (string, error
 		"enable_pbr":     req.PBR,
 		"target_formats": []string{"glb"},
 	}
-	meshyGeometry(payload, aiModel, req)
+	if err := meshyGeometry(payload, aiModel, req); err != nil {
+		return "", err
+	}
 
 	var created meshyCreateResponse
 	if err := postJSON(ctx, m.httpClient(), m.baseURL()+"/openapi/v1/image-to-3d", m.headers(req.APIKey), payload, &created); err != nil {
@@ -160,7 +162,9 @@ func (m *Meshy) textTo3D(ctx context.Context, apiKey, aiModel string, req *Gener
 		"prompt":         req.Prompt,
 		"target_formats": []string{"glb"},
 	}
-	meshyGeometry(preview, aiModel, req)
+	if err := meshyGeometry(preview, aiModel, req); err != nil {
+		return nil, err
+	}
 	var previewCreated meshyCreateResponse
 	if err := postJSON(ctx, m.httpClient(), textURL, headers, preview, &previewCreated); err != nil {
 		return nil, fmt.Errorf("creating text-to-3d preview: %w", err)
@@ -195,26 +199,39 @@ func (m *Meshy) textTo3D(ctx context.Context, apiKey, aiModel string, req *Gener
 
 // meshyGeometry adds the model and mesh-shaping options that image-to-3d and
 // the text-to-3d preview share.
-func meshyGeometry(payload map[string]any, aiModel string, req *GenerateRequest) {
+func meshyGeometry(payload map[string]any, aiModel string, req *GenerateRequest) error {
+	switch req.Topology {
+	case "", "triangle", "quad":
+	default:
+		return fmt.Errorf("unknown topology %q (want triangle or quad)", req.Topology)
+	}
+
 	payload["ai_model"] = aiModel
 	if meshySmartTopology[aiModel] {
+		if req.Topology == "quad" {
+			return fmt.Errorf("smart topology models (%s) build triangle meshes only; drop --topology quad", aiModel)
+		}
 		payload["model_type"] = "smart-topology"
 		// The CLI default is outside smart topology's ranges (meshy-t2 stops at
 		// 15000), so only a chosen count is sent and Meshy picks otherwise.
 		if req.FaceCountSet {
 			payload["target_polycount"] = req.FaceCount
 		}
-		return
+		return nil
 	}
 	if req.FaceCount > 0 {
 		payload["target_polycount"] = req.FaceCount
 	}
-	// Standard models ignore target_polycount unless remeshing, and a remesh
-	// replaces Meshy's native mesh, so only a face count the user asked for
-	// turns it on.
-	if req.FaceCountSet {
+	// Standard models ignore target_polycount and topology unless remeshing, and
+	// a remesh replaces Meshy's native mesh, so it turns on only when the user
+	// asks for a face count or a topology.
+	if req.FaceCountSet || req.Topology != "" {
 		payload["should_remesh"] = true
 	}
+	if req.Topology != "" {
+		payload["topology"] = req.Topology
+	}
+	return nil
 }
 
 // waitForTask polls a Meshy task URL until it SUCCEEDED and returns it.
