@@ -301,3 +301,45 @@ func TestMeshyKeepsNativeMeshWhenFacesDefaulted(t *testing.T) {
 		t.Errorf("should_remesh = %v, want it left out", got["should_remesh"])
 	}
 }
+
+func TestMeshySmartTopology(t *testing.T) {
+	got, err := meshySubmitPayload(t, &GenerateRequest{Model: "meshy-t2.5", FaceCount: 25000, FaceCountSet: true})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if got["model_type"] != "smart-topology" {
+		t.Errorf("model_type = %v, want smart-topology", got["model_type"])
+	}
+	if got["ai_model"] != "meshy-t2.5" {
+		t.Errorf("ai_model = %v, want meshy-t2.5", got["ai_model"])
+	}
+	if got["target_polycount"] != float64(25000) {
+		t.Errorf("target_polycount = %v, want 25000", got["target_polycount"])
+	}
+	for _, rejected := range []string{"should_remesh", "topology", "image_enhancement", "remove_lighting"} {
+		if v, ok := got[rejected]; ok {
+			t.Errorf("%s = %v, want it left out for smart topology", rejected, v)
+		}
+	}
+}
+
+func TestMeshySmartTopologyLeavesDefaultFacesToMeshy(t *testing.T) {
+	got, err := meshySubmitPayload(t, &GenerateRequest{Model: "meshy-t2", FaceCount: 50000})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if v, ok := got["target_polycount"]; ok {
+		t.Errorf("target_polycount = %v, want it left out", v)
+	}
+}
+
+func TestMeshyTextSmartTopology(t *testing.T) {
+	preview, refine := meshyTextPayloads(t, &GenerateRequest{Model: "meshy-t2", FaceCount: 8000, FaceCountSet: true})
+	if preview["model_type"] != "smart-topology" || preview["ai_model"] != "meshy-t2" {
+		t.Errorf("preview model_type = %v, ai_model = %v, want smart-topology, meshy-t2",
+			preview["model_type"], preview["ai_model"])
+	}
+	if v, ok := refine["ai_model"]; ok {
+		t.Errorf("refine ai_model = %v, want it left out so the preview's is inherited", v)
+	}
+}
