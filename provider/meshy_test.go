@@ -231,3 +231,73 @@ func TestMeshyImageDefaultsToLatest(t *testing.T) {
 		t.Errorf("ai_model = %v, want latest", got["ai_model"])
 	}
 }
+
+// meshyTextPayloads runs a text-to-3d Generate against stub endpoints and
+// returns the preview and refine bodies Meshy received.
+func meshyTextPayloads(t *testing.T, req *GenerateRequest) (preview, refine map[string]any) {
+	t.Helper()
+	pollInterval = time.Millisecond
+
+	var srvURL string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/openapi/v2/text-to-3d", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["mode"] == "preview" {
+			preview = body
+			writeJSON(w, map[string]any{"result": "prev-1"})
+			return
+		}
+		refine = body
+		writeJSON(w, map[string]any{"result": "ref-1"})
+	})
+	mux.HandleFunc("/openapi/v2/text-to-3d/prev-1", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"status": "SUCCEEDED"})
+	})
+	mux.HandleFunc("/openapi/v2/text-to-3d/ref-1", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"status": "SUCCEEDED", "model_urls": map[string]any{"glb": srvURL + "/t.glb"}})
+	})
+	mux.HandleFunc("/t.glb", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("GLB")) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	srvURL = srv.URL
+
+	req.APIKey = "k"
+	if req.Prompt == "" {
+		req.Prompt = "a crate"
+	}
+	m := &Meshy{HTTPClient: srv.Client(), BaseURL: srv.URL}
+	if _, err := m.Generate(context.Background(), req); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	return preview, refine
+}
+
+func TestMeshyRemeshesWhenFacesSet(t *testing.T) {
+	got, err := meshySubmitPayload(t, &GenerateRequest{FaceCount: 25000, FaceCountSet: true})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if got["should_remesh"] != true {
+		t.Errorf("should_remesh = %v, want true", got["should_remesh"])
+	}
+	if got["target_polycount"] != float64(25000) {
+		t.Errorf("target_polycount = %v, want 25000", got["target_polycount"])
+	}
+
+	preview, _ := meshyTextPayloads(t, &GenerateRequest{FaceCount: 25000, FaceCountSet: true})
+	if preview["should_remesh"] != true || preview["target_polycount"] != float64(25000) {
+		t.Errorf("preview should_remesh = %v, target_polycount = %v, want true, 25000",
+			preview["should_remesh"], preview["target_polycount"])
+	}
+}
+
+func TestMeshyKeepsNativeMeshWhenFacesDefaulted(t *testing.T) {
+	got, err := meshySubmitPayload(t, &GenerateRequest{FaceCount: 50000})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if _, ok := got["should_remesh"]; ok {
+		t.Errorf("should_remesh = %v, want it left out", got["should_remesh"])
+	}
+}
