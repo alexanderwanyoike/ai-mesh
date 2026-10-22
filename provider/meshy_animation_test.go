@@ -220,3 +220,43 @@ func TestMeshyAnimateValidates(t *testing.T) {
 		}
 	}
 }
+
+func TestMeshyActions(t *testing.T) {
+	var gotQuery, gotAuth string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/openapi/v1/animations/library", func(w http.ResponseWriter, r *http.Request) {
+		gotQuery, gotAuth = r.URL.RawQuery, r.Header.Get("Authorization")
+		writeJSON(w, []map[string]any{
+			{"action_id": 0, "name": "Idle", "key": "Idle", "category": "DailyActions", "sub_category": "Idle", "preview_url": "https://example.com/0.gif"},
+			{"action_id": 14, "name": "Walking Woman", "key": "Walking_Woman", "category": "WalkAndRun", "sub_category": "Walking", "preview_url": "https://example.com/14.gif"},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	m := &Meshy{HTTPClient: srv.Client(), BaseURL: srv.URL}
+	got, err := m.Actions(context.Background(), "k", ActionFilter{Search: "walk", Category: "WalkAndRun", SubCategory: "Walking"})
+	if err != nil {
+		t.Fatalf("Actions: %v", err)
+	}
+	want := []Action{
+		{ID: 0, Name: "Idle", Category: "DailyActions", SubCategory: "Idle"},
+		{ID: 14, Name: "Walking Woman", Category: "WalkAndRun", SubCategory: "Walking"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Actions = %+v, want %+v", got, want)
+	}
+	if gotAuth != "Bearer k" {
+		t.Errorf("Authorization = %q, want Bearer k", gotAuth)
+	}
+	if gotQuery != "category=WalkAndRun&search=walk&sub_category=Walking" {
+		t.Errorf("query = %q", gotQuery)
+	}
+
+	if _, err := m.Actions(context.Background(), "k", ActionFilter{}); err != nil {
+		t.Fatalf("Actions: %v", err)
+	}
+	if gotQuery != "" {
+		t.Errorf("unfiltered query = %q, want none", gotQuery)
+	}
+}
