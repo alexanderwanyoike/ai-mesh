@@ -10,6 +10,10 @@ func init() { Register(&Meshy{}) }
 
 const meshyDefaultModel = "latest"
 
+// meshySmartTopology holds the models that build the mesh at the requested face
+// count rather than remeshing a dense one.
+var meshySmartTopology = map[string]bool{"meshy-t2": true, "meshy-t2.5": true}
+
 // Meshy implements Provider using the Meshy OpenAPI. It supports both
 // image-to-3d (single stage) and text-to-3d (preview then refine).
 type Meshy struct {
@@ -23,7 +27,7 @@ func (m *Meshy) APIKeyEnv() string    { return "MESHY_API_KEY" }
 func (m *Meshy) APIKeyURL() string    { return "https://www.meshy.ai/api" }
 
 func (m *Meshy) Models() []string {
-	return []string{"latest", "meshy-7.1", "meshy-6", "meshy-6-lite"}
+	return []string{"latest", "meshy-7.1", "meshy-6", "meshy-6-lite", "meshy-t2", "meshy-t2.5"}
 }
 
 func (m *Meshy) httpClient() *http.Client {
@@ -172,9 +176,12 @@ func (m *Meshy) textTo3D(ctx context.Context, apiKey, aiModel string, req *Gener
 	refine := map[string]any{
 		"mode":            "refine",
 		"preview_task_id": previewCreated.Result,
-		"ai_model":        aiModel,
 		"enable_pbr":      req.PBR,
 		"target_formats":  []string{"glb"},
+	}
+	// Refine accepts only standard models and otherwise inherits the preview's.
+	if !meshySmartTopology[aiModel] {
+		refine["ai_model"] = aiModel
 	}
 	var refineCreated meshyCreateResponse
 	if err := postJSON(ctx, m.httpClient(), textURL, headers, refine, &refineCreated); err != nil {
@@ -190,6 +197,15 @@ func (m *Meshy) textTo3D(ctx context.Context, apiKey, aiModel string, req *Gener
 // the text-to-3d preview share.
 func meshyGeometry(payload map[string]any, aiModel string, req *GenerateRequest) {
 	payload["ai_model"] = aiModel
+	if meshySmartTopology[aiModel] {
+		payload["model_type"] = "smart-topology"
+		// The CLI default is outside smart topology's ranges (meshy-t2 stops at
+		// 15000), so only a chosen count is sent and Meshy picks otherwise.
+		if req.FaceCountSet {
+			payload["target_polycount"] = req.FaceCount
+		}
+		return
+	}
 	if req.FaceCount > 0 {
 		payload["target_polycount"] = req.FaceCount
 	}
