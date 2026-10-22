@@ -132,3 +132,91 @@ func TestMeshyRigNeedsOneInput(t *testing.T) {
 		t.Errorf("expected missing-key error, got %v", err)
 	}
 }
+
+// meshyAnimateServer serves an animation create, a finished animation task and
+// its GLB download.
+func meshyAnimateServer(t *testing.T) (srv *httptest.Server, payload *map[string]any) {
+	t.Helper()
+	pollInterval = time.Millisecond
+
+	var got map[string]any
+	var srvURL string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/openapi/v1/animations", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		writeJSON(w, map[string]any{"result": "anim-1"})
+	})
+	mux.HandleFunc("/openapi/v1/animations/anim-1", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{
+			"status": "SUCCEEDED",
+			"result": map[string]any{"animation_glb_url": srvURL + "/anim.glb"},
+		})
+	})
+	mux.HandleFunc("/anim.glb", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ANIM")) })
+
+	srv = httptest.NewServer(mux)
+	srvURL = srv.URL
+	return srv, &got
+}
+
+func TestMeshyAnimateOneAction(t *testing.T) {
+	srv, payload := meshyAnimateServer(t)
+	defer srv.Close()
+
+	var ids []string
+	m := &Meshy{HTTPClient: srv.Client(), BaseURL: srv.URL}
+	resp, err := m.Animate(context.Background(), &AnimateRequest{
+		APIKey:    "k",
+		RigTaskID: "rig-1",
+		ActionIDs: []int{14},
+		OnSubmit:  func(id string) { ids = append(ids, id) },
+	})
+	if err != nil {
+		t.Fatalf("Animate: %v", err)
+	}
+	if (*payload)["rig_task_id"] != "rig-1" {
+		t.Errorf("rig_task_id = %v, want rig-1", (*payload)["rig_task_id"])
+	}
+	if (*payload)["action_id"] != float64(14) {
+		t.Errorf("action_id = %v, want 14", (*payload)["action_id"])
+	}
+	if v, ok := (*payload)["action_ids"]; ok {
+		t.Errorf("action_ids = %v, want it left out for one action", v)
+	}
+	if string(resp.ModelData) != "ANIM" {
+		t.Errorf("ModelData = %q, want ANIM", resp.ModelData)
+	}
+	if !reflect.DeepEqual(ids, []string{"anim-1"}) {
+		t.Errorf("ids = %v, want [anim-1]", ids)
+	}
+}
+
+func TestMeshyAnimateSeveralActions(t *testing.T) {
+	srv, payload := meshyAnimateServer(t)
+	defer srv.Close()
+
+	m := &Meshy{HTTPClient: srv.Client(), BaseURL: srv.URL}
+	if _, err := m.Animate(context.Background(), &AnimateRequest{APIKey: "k", RigTaskID: "rig-1", ActionIDs: []int{14, 0, 92}}); err != nil {
+		t.Fatalf("Animate: %v", err)
+	}
+	if got := (*payload)["action_ids"]; !reflect.DeepEqual(got, []any{float64(14), float64(0), float64(92)}) {
+		t.Errorf("action_ids = %v, want [14 0 92]", got)
+	}
+	if v, ok := (*payload)["action_id"]; ok {
+		t.Errorf("action_id = %v, want it left out for several actions", v)
+	}
+}
+
+func TestMeshyAnimateValidates(t *testing.T) {
+	m := &Meshy{}
+	for name, req := range map[string]*AnimateRequest{
+		"no key":           {RigTaskID: "rig-1", ActionIDs: []int{1}},
+		"no rig task":      {APIKey: "k", ActionIDs: []int{1}},
+		"no actions":       {APIKey: "k", RigTaskID: "rig-1"},
+		"too many actions": {APIKey: "k", RigTaskID: "rig-1", ActionIDs: []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}},
+	} {
+		if _, err := m.Animate(context.Background(), req); err == nil {
+			t.Errorf("%s: Animate = nil error, want a validation error", name)
+		}
+	}
+}
