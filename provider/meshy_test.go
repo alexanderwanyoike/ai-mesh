@@ -199,3 +199,35 @@ func TestMeshyFetchImageByID(t *testing.T) {
 		t.Errorf("ModelData = %q, want MFETCH", resp.ModelData)
 	}
 }
+
+// meshySubmitPayload runs Submit against a stub create endpoint and returns the
+// body Meshy received.
+func meshySubmitPayload(t *testing.T, req *GenerateRequest) (map[string]any, error) {
+	t.Helper()
+	var got map[string]any
+	mux := http.NewServeMux()
+	mux.HandleFunc("/openapi/v1/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		writeJSON(w, map[string]any{"result": "task-1"})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	req.APIKey = "k"
+	if req.InputImage == nil {
+		req.InputImage, req.InputMIME = []byte("x"), "image/png"
+	}
+	m := &Meshy{HTTPClient: srv.Client(), BaseURL: srv.URL}
+	_, err := m.Submit(context.Background(), req)
+	return got, err
+}
+
+func TestMeshyImageDefaultsToLatest(t *testing.T) {
+	got, err := meshySubmitPayload(t, &GenerateRequest{})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if got["ai_model"] != "latest" {
+		t.Errorf("ai_model = %v, want latest", got["ai_model"])
+	}
+}

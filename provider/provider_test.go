@@ -47,3 +47,13 @@ func TestDetectMIMEType(t *testing.T) {
 		}
 	}
 }
+
+func TestMeshyModels(t *testing.T) {
+	want := []string{"latest", "meshy-7.1", "meshy-6", "meshy-6-lite"}
+	if got := (&Meshy{}).Models(); !reflect.DeepEqual(got, want) {
+		t.Errorf("Meshy.Models() = %v, want %v", got, want)
+	}
+	if def := (&Meshy{}).DefaultModel(); def != "latest" {
+		t.Errorf("Meshy.DefaultModel() = %q, want latest", def)
+	}
+}
