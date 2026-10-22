@@ -56,7 +56,7 @@ Compose it with ai-img for text -> image -> mesh:
 		if len(args) == 1 {
 			prompt = args[0]
 		}
-		return run(prompt)
+		return run(prompt, cmd.Flags().Changed("faces"))
 	},
 }
 
@@ -65,7 +65,7 @@ func init() {
 	rootCmd.Flags().StringVarP(&model, "model", "m", "", "model within the provider (fal: hunyuan3d, pixal3d, tripo, rodin)")
 	rootCmd.Flags().StringVarP(&output, "output", "o", "output.glb", "output file path")
 	rootCmd.Flags().StringVarP(&input, "input", "i", "", "input image for image-to-3d")
-	rootCmd.Flags().IntVar(&faces, "faces", 50000, "target face/polygon count")
+	rootCmd.Flags().IntVar(&faces, "faces", 50000, "target face/polygon count (meshy remeshes to it only when set)")
 	rootCmd.Flags().BoolVar(&pbr, "pbr", false, "request PBR material maps")
 	rootCmd.Flags().StringVarP(&apiKey, "api-key", "k", "", "API key (overrides env var and config)")
 	rootCmd.Flags().BoolVar(&noWait, "no-wait", false, "submit the job, print its ID, and exit (fetch later with 'ai-mesh fetch')")
@@ -79,7 +79,7 @@ func Execute() {
 	}
 }
 
-func run(prompt string) error {
+func run(prompt string, facesSet bool) error {
 	p := provider.Get(providerName)
 	if p == nil {
 		return fmt.Errorf("unknown provider %q (available: %s)", providerName, strings.Join(provider.List(), ", "))
@@ -96,11 +96,12 @@ func run(prompt string) error {
 	provider.SetWaitTimeout(time.Duration(timeoutMin) * time.Minute)
 
 	req := &provider.GenerateRequest{
-		APIKey:    key,
-		Prompt:    prompt,
-		Model:     model,
-		FaceCount: faces,
-		PBR:       pbr,
+		APIKey:       key,
+		Prompt:       prompt,
+		Model:        model,
+		FaceCount:    faces,
+		FaceCountSet: facesSet,
+		PBR:          pbr,
 	}
 
 	if input != "" {

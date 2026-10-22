@@ -15,7 +15,10 @@ type GenerateRequest struct {
 	InputImage []byte // reference image for image-to-3d; nil for text-to-3d
 	InputMIME  string // e.g. "image/png"
 	FaceCount  int    // target polygon count
-	PBR        bool   // request PBR material maps
+	// FaceCountSet reports whether FaceCount came from the user rather than the
+	// CLI default.
+	FaceCountSet bool
+	PBR          bool // request PBR material maps
 }
 
 // GenerateResponse holds the result of a mesh generation request.

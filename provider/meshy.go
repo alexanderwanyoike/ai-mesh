@@ -193,6 +193,12 @@ func meshyGeometry(payload map[string]any, aiModel string, req *GenerateRequest)
 	if req.FaceCount > 0 {
 		payload["target_polycount"] = req.FaceCount
 	}
+	// Standard models ignore target_polycount unless remeshing, and a remesh
+	// replaces Meshy's native mesh, so only a face count the user asked for
+	// turns it on.
+	if req.FaceCountSet {
+		payload["should_remesh"] = true
+	}
 }
 
 // waitForTask polls a Meshy task URL until it SUCCEEDED and returns it.
