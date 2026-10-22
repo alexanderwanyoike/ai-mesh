@@ -83,12 +83,14 @@ func (q *falQueue) submit(ctx context.Context, apiKey, model string, payload map
 	return submit, nil
 }
 
-// run submits the job and waits for the finished model.
-func (q *falQueue) run(ctx context.Context, apiKey, model string, payload map[string]any) (*GenerateResponse, error) {
+// run submits the job, hands its request id to submitted, and waits for the
+// finished model.
+func (q *falQueue) run(ctx context.Context, apiKey, model string, payload map[string]any, submitted func(requestID string)) (*GenerateResponse, error) {
 	s, err := q.submit(ctx, apiKey, model, payload)
 	if err != nil {
 		return nil, err
 	}
+	submitted(s.RequestID)
 	if s.StatusURL == "" || s.ResponseURL == "" {
 		return nil, fmt.Errorf("fal submit returned no queue URLs")
 	}

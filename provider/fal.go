@@ -96,6 +96,7 @@ func (f *Fal) Submit(ctx context.Context, req *GenerateRequest) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	req.submitted(s.RequestID)
 	return s.RequestID, nil
 }
 
@@ -104,7 +105,7 @@ func (f *Fal) Generate(ctx context.Context, req *GenerateRequest) (*GenerateResp
 	if err != nil {
 		return nil, err
 	}
-	return f.run(ctx, req.APIKey, endpoint, payload)
+	return f.run(ctx, req.APIKey, endpoint, payload, req.submitted)
 }
 
 func (f *Fal) Fetch(ctx context.Context, apiKey, model, requestID string) (*GenerateResponse, error) {
