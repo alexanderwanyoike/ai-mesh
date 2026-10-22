@@ -92,6 +92,64 @@ func (m *Meshy) Rig(ctx context.Context, req *RigRequest) (*RigResponse, error) 
 	return resp, nil
 }
 
+// AnimateRequest asks Meshy to animate a rigged character with clips from its
+// animation library.
+type AnimateRequest struct {
+	APIKey    string
+	RigTaskID string             // a finished Meshy rigging task
+	ActionIDs []int              // 1 to 10 library action ids, one clip each in the GLB
+	OnSubmit  func(jobID string) // receives the animation task id once it exists
+}
+
+type meshyAnimationTask struct {
+	Result struct {
+		AnimationGLBURL string `json:"animation_glb_url"`
+	} `json:"result"`
+}
+
+// Animate applies library actions to a rigged character and waits for the
+// animated GLB.
+func (m *Meshy) Animate(ctx context.Context, req *AnimateRequest) (*GenerateResponse, error) {
+	if req.APIKey == "" {
+		return nil, fmt.Errorf("no API key provided for meshy")
+	}
+	if req.RigTaskID == "" {
+		return nil, fmt.Errorf("animate needs a rig task id")
+	}
+	if n := len(req.ActionIDs); n < 1 || n > 10 {
+		return nil, fmt.Errorf("animate takes 1 to 10 actions, got %d", n)
+	}
+
+	payload := map[string]any{"rig_task_id": req.RigTaskID}
+	if len(req.ActionIDs) == 1 {
+		payload["action_id"] = req.ActionIDs[0]
+	} else {
+		payload["action_ids"] = req.ActionIDs
+	}
+
+	id, err := m.createTask(ctx, req.APIKey, "/openapi/v1/animations", payload)
+	if err != nil {
+		return nil, fmt.Errorf("creating animation task: %w", err)
+	}
+	if req.OnSubmit != nil {
+		req.OnSubmit(id)
+	}
+	var task meshyAnimationTask
+	if err := m.awaitTask(ctx, m.headers(req.APIKey), m.baseURL()+"/openapi/v1/animations/"+id, &task); err != nil {
+		return nil, err
+	}
+
+	url := task.Result.AnimationGLBURL
+	if url == "" {
+		return nil, fmt.Errorf("meshy animation task had no GLB URL")
+	}
+	data, err := download(ctx, m.httpClient(), url)
+	if err != nil {
+		return nil, err
+	}
+	return &GenerateResponse{ModelData: data, Format: "glb", URL: url}, nil
+}
+
 // createTask posts a Meshy task and returns its id.
 func (m *Meshy) createTask(ctx context.Context, apiKey, path string, payload any) (string, error) {
 	var created meshyCreateResponse
