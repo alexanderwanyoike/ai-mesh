@@ -71,14 +71,11 @@ func (m *Meshy) Submit(ctx context.Context, req *GenerateRequest) (string, error
 	}
 	payload := map[string]any{
 		"image_url":      dataURI(req.InputImage, req.InputMIME),
-		"ai_model":       aiModel,
 		"should_texture": true,
 		"enable_pbr":     req.PBR,
 		"target_formats": []string{"glb"},
 	}
-	if req.FaceCount > 0 {
-		payload["target_polycount"] = req.FaceCount
-	}
+	meshyGeometry(payload, aiModel, req)
 
 	var created meshyCreateResponse
 	if err := postJSON(ctx, m.httpClient(), m.baseURL()+"/openapi/v1/image-to-3d", m.headers(req.APIKey), payload, &created); err != nil {
@@ -157,12 +154,9 @@ func (m *Meshy) textTo3D(ctx context.Context, apiKey, aiModel string, req *Gener
 	preview := map[string]any{
 		"mode":           "preview",
 		"prompt":         req.Prompt,
-		"ai_model":       aiModel,
 		"target_formats": []string{"glb"},
 	}
-	if req.FaceCount > 0 {
-		preview["target_polycount"] = req.FaceCount
-	}
+	meshyGeometry(preview, aiModel, req)
 	var previewCreated meshyCreateResponse
 	if err := postJSON(ctx, m.httpClient(), textURL, headers, preview, &previewCreated); err != nil {
 		return nil, fmt.Errorf("creating text-to-3d preview: %w", err)
@@ -190,6 +184,15 @@ func (m *Meshy) textTo3D(ctx context.Context, apiKey, aiModel string, req *Gener
 		return nil, fmt.Errorf("meshy refine returned no task id")
 	}
 	return m.waitForTask(ctx, headers, textURL+"/"+refineCreated.Result)
+}
+
+// meshyGeometry adds the model and mesh-shaping options that image-to-3d and
+// the text-to-3d preview share.
+func meshyGeometry(payload map[string]any, aiModel string, req *GenerateRequest) {
+	payload["ai_model"] = aiModel
+	if req.FaceCount > 0 {
+		payload["target_polycount"] = req.FaceCount
+	}
 }
 
 // waitForTask polls a Meshy task URL until it SUCCEEDED and returns it.
