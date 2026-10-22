@@ -21,6 +21,16 @@ type GenerateRequest struct {
 	PBR          bool   // request PBR material maps
 	Topology     string // "triangle" or "quad"; empty keeps the provider default
 	Pose         string // "a-pose" or "t-pose"; empty leaves the pose as generated
+	// OnSubmit, if set, receives each provider job ID as soon as the job exists,
+	// so a caller can report it before the wait. Multi-stage flows call it once
+	// per stage.
+	OnSubmit func(jobID string)
+}
+
+func (r *GenerateRequest) submitted(jobID string) {
+	if r.OnSubmit != nil {
+		r.OnSubmit(jobID)
+	}
 }
 
 // GenerateResponse holds the result of a mesh generation request.

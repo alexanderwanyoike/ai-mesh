@@ -152,6 +152,9 @@ func run(prompt string, facesSet bool) error {
 		fmt.Fprintf(os.Stderr, "Generating mesh from prompt: %q\n", prompt)
 	}
 	fmt.Fprintf(os.Stderr, "Provider: %s | Model: %s\n", p.Name(), modelName)
+	req.OnSubmit = func(id string) {
+		fmt.Fprintf(os.Stderr, "Submitted %s job %s\n", p.Name(), id)
+	}
 
 	resp, err := p.Generate(ctx, req)
 	if err != nil {

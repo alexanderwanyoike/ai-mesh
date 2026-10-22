@@ -90,6 +90,7 @@ func (m *Meshy) Submit(ctx context.Context, req *GenerateRequest) (string, error
 	if created.Result == "" {
 		return "", fmt.Errorf("meshy create returned no task id")
 	}
+	req.submitted(created.Result)
 	return created.Result, nil
 }
 
@@ -172,6 +173,7 @@ func (m *Meshy) textTo3D(ctx context.Context, apiKey, aiModel string, req *Gener
 	if previewCreated.Result == "" {
 		return nil, fmt.Errorf("meshy preview returned no task id")
 	}
+	req.submitted(previewCreated.Result)
 	if _, err := m.waitForTask(ctx, headers, textURL+"/"+previewCreated.Result); err != nil {
 		return nil, err
 	}
@@ -194,6 +196,7 @@ func (m *Meshy) textTo3D(ctx context.Context, apiKey, aiModel string, req *Gener
 	if refineCreated.Result == "" {
 		return nil, fmt.Errorf("meshy refine returned no task id")
 	}
+	req.submitted(refineCreated.Result)
 	return m.waitForTask(ctx, headers, textURL+"/"+refineCreated.Result)
 }
 
