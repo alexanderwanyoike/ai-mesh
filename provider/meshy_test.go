@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -403,5 +404,41 @@ func TestMeshyUnknownPose(t *testing.T) {
 	_, err := meshySubmitPayload(t, &GenerateRequest{Pose: "star"})
 	if err == nil || !strings.Contains(err.Error(), "pose") {
 		t.Errorf("expected unknown-pose error, got %v", err)
+	}
+}
+
+func TestMeshyReportsSubmittedTaskIDs(t *testing.T) {
+	pollInterval = time.Millisecond
+
+	var srvURL string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/openapi/v1/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"result": "img-1"})
+	})
+	mux.HandleFunc("/openapi/v1/image-to-3d/img-1", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"status": "SUCCEEDED", "model_urls": map[string]any{"glb": srvURL + "/m.glb"}})
+	})
+	mux.HandleFunc("/m.glb", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("GLB")) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	srvURL = srv.URL
+
+	var ids []string
+	m := &Meshy{HTTPClient: srv.Client(), BaseURL: srv.URL}
+	_, err := m.Generate(context.Background(), &GenerateRequest{
+		APIKey: "k", InputImage: []byte("x"), InputMIME: "image/png",
+		OnSubmit: func(id string) { ids = append(ids, id) },
+	})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	if !reflect.DeepEqual(ids, []string{"img-1"}) {
+		t.Errorf("image ids = %v, want [img-1]", ids)
+	}
+
+	ids = nil
+	meshyTextPayloads(t, &GenerateRequest{OnSubmit: func(id string) { ids = append(ids, id) }})
+	if !reflect.DeepEqual(ids, []string{"prev-1", "ref-1"}) {
+		t.Errorf("text ids = %v, want [prev-1 ref-1]", ids)
 	}
 }
