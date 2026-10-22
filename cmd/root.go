@@ -39,7 +39,7 @@ generator it runs. Providers and their models:
   fal    - image-to-3d, requires FAL_API_KEY. Models:
              hunyuan3d (default), hunyuan3d-rapid, pixal3d, tripo, rodin
   meshy  - text-to-3d and image-to-3d, requires MESHY_API_KEY. Models:
-             meshy-5 (default), meshy-6, latest
+             latest (default, Meshy 7.1), meshy-7.1, meshy-6, meshy-6-lite
 
 Fal is a hosting platform: it runs Tencent's Hunyuan3D, TencentARC's Pixal3D,
 VAST's Tripo, and Deemos' Rodin behind one FAL_API_KEY.

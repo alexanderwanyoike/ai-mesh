@@ -152,9 +152,10 @@ text prompt runs the two-stage text-to-3d (preview geometry, then refine).
 
 | Model (`-m`) | Notes |
 |--------------|-------|
-| `meshy-5` (default) | Meshy 5 |
+| `latest` (default) | Meshy's newest standard model (Meshy 7.1) |
+| `meshy-7.1` | Meshy 7.1, pinned |
 | `meshy-6` | Meshy 6 |
-| `latest` | Newest available |
+| `meshy-6-lite` | Cheaper Meshy 6 tier; remeshes by default |
 
 ## Composing
 

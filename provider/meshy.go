@@ -8,7 +8,7 @@ import (
 
 func init() { Register(&Meshy{}) }
 
-const meshyDefaultModel = "meshy-5"
+const meshyDefaultModel = "latest"
 
 // Meshy implements Provider using the Meshy OpenAPI. It supports both
 // image-to-3d (single stage) and text-to-3d (preview then refine).
@@ -22,7 +22,9 @@ func (m *Meshy) DefaultModel() string { return meshyDefaultModel }
 func (m *Meshy) APIKeyEnv() string    { return "MESHY_API_KEY" }
 func (m *Meshy) APIKeyURL() string    { return "https://www.meshy.ai/api" }
 
-func (m *Meshy) Models() []string { return []string{"meshy-5", "meshy-6", "latest"} }
+func (m *Meshy) Models() []string {
+	return []string{"latest", "meshy-7.1", "meshy-6", "meshy-6-lite"}
+}
 
 func (m *Meshy) httpClient() *http.Client {
 	if m.HTTPClient != nil {
