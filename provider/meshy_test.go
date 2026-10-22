@@ -343,3 +343,38 @@ func TestMeshyTextSmartTopology(t *testing.T) {
 		t.Errorf("refine ai_model = %v, want it left out so the preview's is inherited", v)
 	}
 }
+
+func TestMeshyTopologyRemeshes(t *testing.T) {
+	got, err := meshySubmitPayload(t, &GenerateRequest{FaceCount: 50000, Topology: "quad"})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if got["topology"] != "quad" {
+		t.Errorf("topology = %v, want quad", got["topology"])
+	}
+	if got["should_remesh"] != true {
+		t.Errorf("should_remesh = %v, want true since topology only applies to a remesh", got["should_remesh"])
+	}
+}
+
+func TestMeshySmartTopologyTopology(t *testing.T) {
+	got, err := meshySubmitPayload(t, &GenerateRequest{Model: "meshy-t2", Topology: "triangle"})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if v, ok := got["topology"]; ok {
+		t.Errorf("topology = %v, want it left out for smart topology", v)
+	}
+
+	_, err = meshySubmitPayload(t, &GenerateRequest{Model: "meshy-t2", Topology: "quad"})
+	if err == nil || !strings.Contains(err.Error(), "quad") {
+		t.Errorf("expected quad rejection for smart topology, got %v", err)
+	}
+}
+
+func TestMeshyUnknownTopology(t *testing.T) {
+	_, err := meshySubmitPayload(t, &GenerateRequest{Topology: "hex"})
+	if err == nil || !strings.Contains(err.Error(), "topology") {
+		t.Errorf("expected unknown-topology error, got %v", err)
+	}
+}
