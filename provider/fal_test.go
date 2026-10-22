@@ -216,3 +216,21 @@ func TestFalRawEndpointPassthrough(t *testing.T) {
 		t.Errorf("raw passthrough should use input_image_url payload, got %v", *payload)
 	}
 }
+
+func TestFalReportsSubmittedRequestID(t *testing.T) {
+	srv, _, _ := falMoreServer(t, "/fal-ai/hunyuan-3d/v3.1/pro/image-to-3d", "model_glb")
+	defer srv.Close()
+
+	var ids []string
+	f := &Fal{falQueue{HTTPClient: srv.Client(), BaseURL: srv.URL}}
+	_, err := f.Generate(context.Background(), &GenerateRequest{
+		APIKey: "k", InputImage: []byte("x"), InputMIME: "image/png",
+		OnSubmit: func(id string) { ids = append(ids, id) },
+	})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	if len(ids) != 1 || ids[0] != "req-1" {
+		t.Errorf("ids = %v, want [req-1]", ids)
+	}
+}
