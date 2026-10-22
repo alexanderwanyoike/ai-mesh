@@ -27,6 +27,7 @@ var (
 	noWait       bool
 	timeoutMin   int
 	topology     string
+	pose         string
 )
 
 var rootCmd = &cobra.Command{
@@ -70,6 +71,7 @@ func init() {
 	rootCmd.Flags().IntVar(&faces, "faces", 50000, "target face/polygon count (meshy remeshes to it only when set)")
 	rootCmd.Flags().BoolVar(&pbr, "pbr", false, "request PBR material maps")
 	rootCmd.Flags().StringVar(&topology, "topology", "", "remeshed face type: triangle or quad (meshy only; implies a remesh)")
+	rootCmd.Flags().StringVar(&pose, "pose", "", "character pose: a-pose or t-pose (meshy only)")
 	rootCmd.Flags().StringVarP(&apiKey, "api-key", "k", "", "API key (overrides env var and config)")
 	rootCmd.Flags().BoolVar(&noWait, "no-wait", false, "submit the job, print its ID, and exit (fetch later with 'ai-mesh fetch')")
 	rootCmd.Flags().IntVar(&timeoutMin, "timeout", 30, "minutes to wait for a job before giving up")
@@ -106,6 +108,7 @@ func run(prompt string, facesSet bool) error {
 		FaceCountSet: facesSet,
 		PBR:          pbr,
 		Topology:     topology,
+		Pose:         pose,
 	}
 
 	if input != "" {

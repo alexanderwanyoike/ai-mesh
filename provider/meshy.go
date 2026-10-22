@@ -205,8 +205,16 @@ func meshyGeometry(payload map[string]any, aiModel string, req *GenerateRequest)
 	default:
 		return fmt.Errorf("unknown topology %q (want triangle or quad)", req.Topology)
 	}
+	switch req.Pose {
+	case "", "a-pose", "t-pose":
+	default:
+		return fmt.Errorf("unknown pose %q (want a-pose or t-pose)", req.Pose)
+	}
 
 	payload["ai_model"] = aiModel
+	if req.Pose != "" {
+		payload["pose_mode"] = req.Pose
+	}
 	if meshySmartTopology[aiModel] {
 		if req.Topology == "quad" {
 			return fmt.Errorf("smart topology models (%s) build triangle meshes only; drop --topology quad", aiModel)

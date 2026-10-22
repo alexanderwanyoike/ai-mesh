@@ -20,6 +20,7 @@ type GenerateRequest struct {
 	FaceCountSet bool
 	PBR          bool   // request PBR material maps
 	Topology     string // "triangle" or "quad"; empty keeps the provider default
+	Pose         string // "a-pose" or "t-pose"; empty leaves the pose as generated
 }
 
 // GenerateResponse holds the result of a mesh generation request.
