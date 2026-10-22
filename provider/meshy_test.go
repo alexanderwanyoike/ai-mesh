@@ -378,3 +378,30 @@ func TestMeshyUnknownTopology(t *testing.T) {
 		t.Errorf("expected unknown-topology error, got %v", err)
 	}
 }
+
+func TestMeshyPose(t *testing.T) {
+	for _, model := range []string{"latest", "meshy-t2.5"} {
+		got, err := meshySubmitPayload(t, &GenerateRequest{Model: model, Pose: "a-pose"})
+		if err != nil {
+			t.Fatalf("Submit %s: %v", model, err)
+		}
+		if got["pose_mode"] != "a-pose" {
+			t.Errorf("%s pose_mode = %v, want a-pose", model, got["pose_mode"])
+		}
+	}
+
+	preview, refine := meshyTextPayloads(t, &GenerateRequest{Pose: "t-pose"})
+	if preview["pose_mode"] != "t-pose" {
+		t.Errorf("preview pose_mode = %v, want t-pose", preview["pose_mode"])
+	}
+	if v, ok := refine["pose_mode"]; ok {
+		t.Errorf("refine pose_mode = %v, want it left out", v)
+	}
+}
+
+func TestMeshyUnknownPose(t *testing.T) {
+	_, err := meshySubmitPayload(t, &GenerateRequest{Pose: "star"})
+	if err == nil || !strings.Contains(err.Error(), "pose") {
+		t.Errorf("expected unknown-pose error, got %v", err)
+	}
+}
