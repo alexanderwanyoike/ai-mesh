@@ -113,8 +113,10 @@ is downloaded and written to the `--output` path; the path is echoed to stdout.
 | `--output` | `-o` | `output.glb` | Output file path |
 | `--input` | `-i` | | Input image for image-to-3d |
 | `--api-key` | `-k` | | API key (overrides env var and config) |
-| `--faces` | | `50000` | Target face/polygon count |
+| `--faces` | | `50000` | Target face/polygon count (Meshy: only used when passed, see below) |
 | `--pbr` | | `false` | Request PBR material maps |
+| `--topology` | | | Meshy only: `triangle` or `quad` faces; implies a remesh |
+| `--pose` | | | Meshy only: `a-pose` or `t-pose` |
 | `--no-wait` | | `false` | Submit the job, print its ID, and exit (don't block) |
 | `--timeout` | | `30` | Minutes to wait for a job before giving up |
 
@@ -155,7 +157,78 @@ text prompt runs the two-stage text-to-3d (preview geometry, then refine).
 | `latest` (default) | Meshy's newest standard model (Meshy 7.1) |
 | `meshy-7.1` | Meshy 7.1, pinned |
 | `meshy-6` | Meshy 6 |
-| `meshy-6-lite` | Cheaper Meshy 6 tier; remeshes by default |
+| `meshy-6-lite` | Meshy 6 Lite; remeshes by default |
+| `meshy-t2` | Smart Topology, 100 to 15000 faces (Meshy default 4000) |
+| `meshy-t2.5` | Smart Topology, 100 to 30000 faces (Meshy default 15000) |
+
+`meshy-5` is retired; Meshy rejects it with a 400.
+
+#### Smart Topology
+
+`-m meshy-t2` and `-m meshy-t2.5` build the mesh directly at the face count you
+ask for instead of generating a dense mesh and remeshing it, which Meshy
+recommends for game assets. ai-mesh sends them as Meshy's
+`smart-topology` model type and leaves out the options Smart Topology rejects
+(remeshing, quad topology, image enhancement, lighting removal). Pass `--faces`
+to set the count; without it Meshy uses the model's default, since the
+`--faces` default of 50000 is outside both ranges. Smart Topology meshes are
+triangles only, so `--topology quad` is refused.
+
+```bash
+ai-mesh -p meshy -m meshy-t2.5 -i hero.png --faces 25000 --pose a-pose -o hero.glb
+```
+
+#### Face count and remeshing
+
+The standard models (`latest`, `meshy-7.1`, `meshy-6`) return Meshy's native,
+dense mesh and only honour a face count when they remesh. ai-mesh therefore
+turns remeshing on only when you pass `--faces` (or `--topology`), so a plain
+run keeps the native mesh:
+
+```bash
+ai-mesh -p meshy -i hero.png -o hero.glb                       # native mesh
+ai-mesh -p meshy -i hero.png --faces 25000 -o hero.glb         # remeshed to 25000 triangles
+ai-mesh -p meshy -i hero.png --faces 25000 --topology quad -o hero.glb
+```
+
+Remeshing accepts 100 to 300000 faces. `meshy-6-lite` remeshes even without
+`--faces`, so it uses the 50000 default.
+
+#### Pose
+
+`--pose a-pose` or `--pose t-pose` asks Meshy to generate the character standing
+in that pose, the usual starting point for rigging. It works with every Meshy
+model, for image-to-3d and text-to-3d.
+
+### Rigging and animation (Meshy)
+
+Meshy can rig a humanoid biped and apply clips from its animation library. A
+Meshy run prints its task id to stderr (`Submitted meshy job <id>`); that id
+feeds the rig step, whose id feeds the animate step.
+
+```bash
+ai-mesh -p meshy -m meshy-t2.5 -i hero.png --faces 25000 --pose a-pose -o hero.glb
+# Submitted meshy job 0193...  (the model task id)
+ai-mesh rig 0193... --height 1.8 -o hero-rigged.glb
+# Submitted meshy rig job 0194...  (the rig task id)
+ai-mesh actions walk
+ai-mesh animate 0194... --action 14 --action 0 -o hero-anims.glb
+```
+
+- `ai-mesh rig <model task id | file.glb>` rigs a textured humanoid (at most
+  320k faces, facing +Z) and saves the rigged GLB. A `.glb` path (up to 100 MB)
+  is uploaded instead of a task id. `--height` is the character height in
+  meters (default 1.7). `--basic-animations` also saves Meshy's walking and
+  running clips as `<output>-walking.glb` and `<output>-running.glb` when
+  Meshy provides them.
+- `ai-mesh animate <rig task id> --action <id>` applies one library action. Repeat
+  `--action` (up to 10) to get one GLB holding a clip per action.
+- `ai-mesh actions [search] [--category X] [--sub-category Y]` lists the library
+  as id, name, category and sub-category. Categories are `WalkAndRun`,
+  `BodyMovements`, `DailyActions`, `Fighting` and `Dancing`. Listing is free.
+
+All three read the Meshy key like any Meshy run (`--api-key`, `MESHY_API_KEY`,
+or `ai-mesh config set meshy`); `rig` and `animate` also take `--timeout`.
 
 ## Composing
 
@@ -201,6 +274,9 @@ id=$(ai-mesh -p fal -m tripo -i hero.png --no-wait)
 # ... do other work ...
 ai-mesh fetch fal "$id" -m tripo -o hero.glb
 ```
+
+A run that waits also prints each job ID to stderr as soon as it is submitted
+(`Submitted <provider> job <id>`), so an interrupted wait can still be fetched.
 
 Pass the same `-m` to `fetch` as you submitted with - Fal routes fetch-by-id
 through a per-model app base. `--no-wait` prints the exact `fetch` command

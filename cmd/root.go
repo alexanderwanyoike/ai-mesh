@@ -52,7 +52,8 @@ Compose it with ai-img for text -> image -> mesh:
 	Example: `  ai-mesh -i character.png -o character.glb
   ai-mesh -p fal -m tripo -i character.png -o character.glb
   ai-mesh -p meshy "a low-poly treasure chest" -o chest.glb
-  ai-mesh -i sketch.png --faces 100000 --pbr -o sketch.glb`,
+  ai-mesh -i sketch.png --faces 100000 --pbr -o sketch.glb
+  ai-mesh -p meshy -m meshy-t2.5 -i hero.png --faces 25000 --pose a-pose -o hero.glb`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		prompt := ""
