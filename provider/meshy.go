@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 )
@@ -48,14 +49,19 @@ type meshyCreateResponse struct {
 	Result string `json:"result"`
 }
 
-type meshyTask struct {
+// meshyTaskStatus is the part of the task object that every Meshy task kind
+// (model, rigging, animation) shares.
+type meshyTaskStatus struct {
 	Status    string `json:"status"`
-	ModelURLs struct {
-		GLB string `json:"glb"`
-	} `json:"model_urls"`
 	TaskError struct {
 		Message string `json:"message"`
 	} `json:"task_error"`
+}
+
+type meshyTask struct {
+	ModelURLs struct {
+		GLB string `json:"glb"`
+	} `json:"model_urls"`
 	ConsumedCredits int `json:"consumed_credits"`
 }
 
@@ -245,16 +251,32 @@ func meshyGeometry(payload map[string]any, aiModel string, req *GenerateRequest)
 	return nil
 }
 
-// waitForTask polls a Meshy task URL until it SUCCEEDED and returns it.
+// waitForTask polls a Meshy model task URL until it SUCCEEDED and returns it.
 func (m *Meshy) waitForTask(ctx context.Context, headers map[string]string, taskURL string) (*meshyTask, error) {
 	var task meshyTask
-	err := poll(ctx, func() (bool, error) {
-		task = meshyTask{}
-		if err := getJSON(ctx, m.httpClient(), taskURL, headers, &task); err != nil {
+	if err := m.awaitTask(ctx, headers, taskURL, &task); err != nil {
+		return nil, err
+	}
+	return &task, nil
+}
+
+// awaitTask polls any Meshy task URL until it SUCCEEDED and decodes the
+// finished task into out.
+func (m *Meshy) awaitTask(ctx context.Context, headers map[string]string, taskURL string, out any) error {
+	return poll(ctx, func() (bool, error) {
+		var raw json.RawMessage
+		if err := getJSON(ctx, m.httpClient(), taskURL, headers, &raw); err != nil {
 			return false, fmt.Errorf("polling task: %w", err)
+		}
+		var task meshyTaskStatus
+		if err := json.Unmarshal(raw, &task); err != nil {
+			return false, fmt.Errorf("decoding task: %w", err)
 		}
 		switch task.Status {
 		case "SUCCEEDED":
+			if err := json.Unmarshal(raw, out); err != nil {
+				return false, fmt.Errorf("decoding task: %w", err)
+			}
 			return true, nil
 		case "PENDING", "IN_PROGRESS":
 			return false, nil
@@ -264,10 +286,6 @@ func (m *Meshy) waitForTask(ctx context.Context, headers map[string]string, task
 			return false, nil
 		}
 	})
-	if err != nil {
-		return nil, err
-	}
-	return &task, nil
 }
 
 func (m *Meshy) headers(apiKey string) map[string]string {
