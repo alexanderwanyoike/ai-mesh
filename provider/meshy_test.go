@@ -233,6 +233,8 @@ func TestMeshyTextureModelKeepsV1Textures(t *testing.T) {
 		"meshy-6-lite": "meshy-6-lite",
 		"meshy-t2":     "meshy-7",
 		"meshy-t2.5":   "meshy-7",
+		// Meshy points this alias at its newest Smart Topology model.
+		"meshy-smart-topology-latest": "meshy-7",
 	} {
 		for kind, got := range meshyPayloads(t, GenerateRequest{Model: aiModel}) {
 			if got["texture_model"] != want {
@@ -260,9 +262,16 @@ func TestMeshyKeepsNativeMeshWhenFacesDefaulted(t *testing.T) {
 }
 
 func TestMeshySmartTopology(t *testing.T) {
-	for kind, got := range meshyPayloads(t, GenerateRequest{Model: "meshy-t2.5", FaceCount: 25000, FaceCountSet: true}) {
-		if got["ai_model"] != "meshy-t2.5" {
-			t.Errorf("%s ai_model = %v, want meshy-t2.5", kind, got["ai_model"])
+	for _, model := range []string{"meshy-t2.5", "meshy-smart-topology-latest"} {
+		testMeshySmartTopology(t, model)
+	}
+}
+
+func testMeshySmartTopology(t *testing.T, model string) {
+	t.Helper()
+	for kind, got := range meshyPayloads(t, GenerateRequest{Model: model, FaceCount: 25000, FaceCountSet: true}) {
+		if got["ai_model"] != model {
+			t.Errorf("%s ai_model = %v, want %s", kind, got["ai_model"], model)
 		}
 		if got["target_polycount"] != float64(25000) {
 			t.Errorf("%s target_polycount = %v, want 25000", kind, got["target_polycount"])
@@ -270,7 +279,7 @@ func TestMeshySmartTopology(t *testing.T) {
 		// v2 picks Smart Topology from ai_model alone and rejects model_type.
 		for _, rejected := range []string{"model_type", "should_remesh", "topology", "image_enhancement", "remove_lighting"} {
 			if v, ok := got[rejected]; ok {
-				t.Errorf("%s %s = %v, want it left out for smart topology", kind, rejected, v)
+				t.Errorf("%s %s %s = %v, want it left out for smart topology", kind, model, rejected, v)
 			}
 		}
 	}

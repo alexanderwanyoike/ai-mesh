@@ -49,7 +49,7 @@ func TestDetectMIMEType(t *testing.T) {
 }
 
 func TestMeshyModels(t *testing.T) {
-	want := []string{"latest", "meshy-7.5", "meshy-7.1", "meshy-6", "meshy-6-lite", "meshy-t2", "meshy-t2.5"}
+	want := []string{"latest", "meshy-7.5", "meshy-7.1", "meshy-6", "meshy-6-lite", "meshy-t2", "meshy-t2.5", "meshy-smart-topology-latest"}
 	if got := (&Meshy{}).Models(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Meshy.Models() = %v, want %v", got, want)
 	}
