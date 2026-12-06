@@ -154,7 +154,8 @@ text prompt runs the two-stage text-to-3d (preview geometry, then refine).
 
 | Model (`-m`) | Notes |
 |--------------|-------|
-| `latest` (default) | Meshy's newest standard model (Meshy 7.1) |
+| `latest` (default) | Meshy's newest standard model. Meshy moves it to each new model. It is Meshy 7.5 as of 2026-12 |
+| `meshy-7.5` | Meshy 7.5, pinned |
 | `meshy-7.1` | Meshy 7.1, pinned |
 | `meshy-6` | Meshy 6 |
 | `meshy-6-lite` | Meshy 6 Lite; remeshes by default |
@@ -162,6 +163,9 @@ text prompt runs the two-stage text-to-3d (preview geometry, then refine).
 | `meshy-t2.5` | Smart Topology, 100 to 30000 faces (Meshy default 15000) |
 
 `meshy-5` is retired; Meshy rejects it with a 400.
+
+Use a pinned model such as `meshy-7.5` to get the same results over time.
+`latest` changes when Meshy releases a new model.
 
 #### Smart Topology
 
@@ -180,10 +184,11 @@ ai-mesh -p meshy -m meshy-t2.5 -i hero.png --faces 25000 --pose a-pose -o hero.g
 
 #### Face count and remeshing
 
-The standard models (`latest`, `meshy-7.1`, `meshy-6`) return Meshy's native,
-dense mesh and only honour a face count when they remesh. ai-mesh therefore
-turns remeshing on only when you pass `--faces` (or `--topology`), so a plain
-run keeps the native mesh:
+The standard models (`latest`, `meshy-7.5`, `meshy-7.1`, `meshy-6`) return
+Meshy's native, dense mesh and only honour a face count when they remesh. A
+Meshy 7.5 mesh often has 2 to 3 times the faces of a Meshy 7.1 mesh, and its
+GLB file is 2 to 3 times larger. ai-mesh therefore turns remeshing on only when
+you pass `--faces` (or `--topology`), so a plain run keeps the native mesh:
 
 ```bash
 ai-mesh -p meshy -i hero.png -o hero.glb                       # native mesh

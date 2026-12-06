@@ -442,3 +442,25 @@ func TestMeshyReportsSubmittedTaskIDs(t *testing.T) {
 		t.Errorf("text ids = %v, want [prev-1 ref-1]", ids)
 	}
 }
+
+func TestMeshy75IsAStandardModel(t *testing.T) {
+	got, err := meshySubmitPayload(t, &GenerateRequest{Model: "meshy-7.5", FaceCount: 25000, FaceCountSet: true})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if got["ai_model"] != "meshy-7.5" {
+		t.Errorf("ai_model = %v, want meshy-7.5", got["ai_model"])
+	}
+	if v, ok := got["model_type"]; ok {
+		t.Errorf("model_type = %v, want it left out for a standard model", v)
+	}
+	if got["should_remesh"] != true || got["target_polycount"] != float64(25000) {
+		t.Errorf("should_remesh = %v, target_polycount = %v, want true, 25000",
+			got["should_remesh"], got["target_polycount"])
+	}
+
+	_, refine := meshyTextPayloads(t, &GenerateRequest{Model: "meshy-7.5"})
+	if refine["ai_model"] != "meshy-7.5" {
+		t.Errorf("refine ai_model = %v, want meshy-7.5", refine["ai_model"])
+	}
+}
