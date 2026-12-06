@@ -80,6 +80,7 @@ func TestMeshyRigTask(t *testing.T) {
 	if (*payload)["skeleton_template"] != "meshyrig" {
 		t.Errorf("skeleton_template = %v, want meshyrig", (*payload)["skeleton_template"])
 	}
+	checkMeshyV2Params(t, "rig", *payload)
 	if string(resp.ModelData) != "RIGGED" || string(resp.Walking) != "WALK" || string(resp.Running) != "RUN" {
 		t.Errorf("rigged, walking, running = %q, %q, %q", resp.ModelData, resp.Walking, resp.Running)
 	}
@@ -97,6 +98,7 @@ func TestMeshyRigUploadsGLB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Rig: %v", err)
 	}
+	checkMeshyV2Params(t, "rig", *payload)
 	if u, _ := (*payload)["model_url"].(string); !strings.HasPrefix(u, "data:model/gltf-binary;base64,") {
 		t.Errorf("model_url = %q, want a GLB data URI", u)
 	}
@@ -186,6 +188,7 @@ func TestMeshyAnimateOneAction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Animate: %v", err)
 	}
+	checkMeshyV2Params(t, "animate", *payload)
 	if (*payload)["rig_task_id"] != "rig-1" {
 		t.Errorf("rig_task_id = %v, want rig-1", (*payload)["rig_task_id"])
 	}
@@ -211,6 +214,7 @@ func TestMeshyAnimateSeveralActions(t *testing.T) {
 	if _, err := m.Animate(context.Background(), &AnimateRequest{APIKey: "k", RigTaskID: "rig-1", ActionIDs: []int{14, 0, 92}}); err != nil {
 		t.Fatalf("Animate: %v", err)
 	}
+	checkMeshyV2Params(t, "animate", *payload)
 	if got := (*payload)["action_ids"]; !reflect.DeepEqual(got, []any{float64(14), float64(0), float64(92)}) {
 		t.Errorf("action_ids = %v, want [14 0 92]", got)
 	}

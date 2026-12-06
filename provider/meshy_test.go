@@ -414,3 +414,48 @@ func TestMeshy75IsAStandardModel(t *testing.T) {
 		}
 	}
 }
+
+// meshyV2Params lists the create parameters that Meshy's v2 OpenAPI spec
+// defines, less the deprecated Text to 3D ones. v2 returns 400
+// parameter_unknown for any other key.
+var meshyV2Params = map[string][]string{
+	"image": {"add_low_poly", "ai_model", "auto_polycount", "auto_size", "decimation_mode", "enable_pbr",
+		"geometry_resolution", "image_enhancement", "image_url", "input_task_id", "low_poly_detail",
+		"low_poly_target_formats", "moderation", "multi_view_thumbnails", "origin_at", "pose_mode",
+		"remove_lighting", "save_pre_remeshed_model", "should_remesh", "should_texture", "target_formats",
+		"target_polycount", "texture_image_url", "texture_model", "texture_prompt", "texture_resolution",
+		"thumbnail_resolution", "topology"},
+	"text": {"add_low_poly", "ai_model", "alpha_thumbnail", "auto_size", "decimation_mode", "enable_pbr",
+		"geometry_resolution", "low_poly_detail", "low_poly_target_formats", "moderation", "origin_at",
+		"pose_mode", "prompt", "remove_lighting", "should_remesh", "should_texture", "target_formats",
+		"target_polycount", "texture_image_url", "texture_model", "texture_prompt", "texture_resolution",
+		"thumbnail_resolution", "topology"},
+	"rig":     {"animation_type", "height_meters", "include_fingers", "input_task_id", "model_url", "skeleton_template"},
+	"animate": {"action_id", "action_ids", "motion_task_id", "post_process", "rig_task_id"},
+}
+
+func checkMeshyV2Params(t *testing.T, endpoint string, body map[string]any) {
+	t.Helper()
+	known := map[string]bool{}
+	for _, name := range meshyV2Params[endpoint] {
+		known[name] = true
+	}
+	for key := range body {
+		if !known[key] {
+			t.Errorf("%s sends %q, which Meshy API v2 does not define", endpoint, key)
+		}
+	}
+}
+
+func TestMeshySendsOnlyV2Params(t *testing.T) {
+	for _, req := range []GenerateRequest{
+		{},
+		{FaceCount: 25000, FaceCountSet: true, Topology: "quad", Pose: "t-pose", PBR: true},
+		{Model: "meshy-6-lite", FaceCount: 50000},
+		{Model: "meshy-t2.5", FaceCount: 25000, FaceCountSet: true, Topology: "triangle", Pose: "a-pose"},
+	} {
+		for kind, body := range meshyPayloads(t, req) {
+			checkMeshyV2Params(t, kind, body)
+		}
+	}
+}
