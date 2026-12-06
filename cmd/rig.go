@@ -28,7 +28,8 @@ rigged GLB.
 
 Pass the task id a Meshy run printed ("Submitted meshy job <id>") or a local
 .glb file, which is uploaded. Meshy rigs textured humanoid bipeds only, at most
-320k faces, facing +Z. The rig task id is printed to stderr; hand it to
+380,000 triangles, facing +Z. The rig uses the meshyrig skeleton, which keeps
+the Meshy API v1 bone names. The rig task id is printed to stderr; hand it to
 'ai-mesh animate'.`,
 	Example: `  ai-mesh rig 0193a2b4-7c1e-7d2a-9f3e-5a6b7c8d9e0f --height 2.3 -o golem-rigged.glb
   ai-mesh rig golem.glb --basic-animations -o golem-rigged.glb`,
@@ -40,7 +41,7 @@ Pass the task id a Meshy run printed ("Submitted meshy job <id>") or a local
 
 func init() {
 	rigCmd.Flags().StringVarP(&rigOutput, "output", "o", "rigged.glb", "output file path")
-	rigCmd.Flags().Float64Var(&rigHeight, "height", 1.7, "character height in meters")
+	rigCmd.Flags().Float64Var(&rigHeight, "height", 1.7, "character height in meters; 0 keeps the model's own size")
 	rigCmd.Flags().BoolVar(&rigBasicAnimations, "basic-animations", false, "also save Meshy's walking and running clips next to the output")
 	rigCmd.Flags().StringVarP(&apiKey, "api-key", "k", "", "API key (overrides env var and config)")
 	rigCmd.Flags().IntVar(&timeoutMin, "timeout", 30, "minutes to wait for the job before giving up")

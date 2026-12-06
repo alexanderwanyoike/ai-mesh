@@ -149,8 +149,10 @@ Advanced: `-m` also accepts a raw Fal endpoint id (e.g.
 
 ### Meshy (host) - text-to-3d and image-to-3d
 
-Requires `MESHY_API_KEY`. Image input runs Meshy's single-stage image-to-3d; a
-text prompt runs the two-stage text-to-3d (preview geometry, then refine).
+Requires `MESHY_API_KEY`. ai-mesh uses Meshy API v2. Image input runs Meshy's
+image-to-3d and a text prompt runs Meshy's text-to-3d. Each one makes a textured
+model in one task. Meshy API v1 and the text-to-3d preview and refine steps stop
+working on 2027-03-15, and ai-mesh does not use them.
 
 | Model (`-m`) | Notes |
 |--------------|-------|
@@ -171,9 +173,9 @@ Use a pinned model such as `meshy-7.5` to get the same results over time.
 
 `-m meshy-t2` and `-m meshy-t2.5` build the mesh directly at the face count you
 ask for instead of generating a dense mesh and remeshing it, which Meshy
-recommends for game assets. ai-mesh sends them as Meshy's
-`smart-topology` model type and leaves out the options Smart Topology rejects
-(remeshing, quad topology, image enhancement, lighting removal). Pass `--faces`
+recommends for game assets. Meshy picks Smart Topology from the model name, and
+ai-mesh leaves out the options Smart Topology rejects (remeshing, quad topology,
+image enhancement, lighting removal). Pass `--faces`
 to set the count; without it Meshy uses the model's default, since the
 `--faces` default of 50000 is outside both ranges. Smart Topology meshes are
 triangles only, so `--topology quad` is refused.
@@ -199,6 +201,19 @@ ai-mesh -p meshy -i hero.png --faces 25000 --topology quad -o hero.glb
 Remeshing accepts 100 to 300000 faces. `meshy-6-lite` remeshes even without
 `--faces`, so it uses the 50000 default.
 
+#### Textures
+
+Meshy API v2 paints the mesh with a separate texture model. ai-mesh picks the
+texture model that Meshy's migration guide gives for each model, so the textures
+stay the same as on API v1:
+
+| Model (`-m`) | Texture model |
+|--------------|---------------|
+| `meshy-6-lite` | `meshy-6-lite` (2K, lowest cost) |
+| every other model | `meshy-7` (PBR maps, works with every model) |
+
+Both texture models make PBR maps, so `--pbr` works with every Meshy model.
+
 #### Pose
 
 `--pose a-pose` or `--pose t-pose` asks Meshy to generate the character standing
@@ -221,9 +236,11 @@ ai-mesh animate 0194... --action 14 --action 0 -o hero-anims.glb
 ```
 
 - `ai-mesh rig <model task id | file.glb>` rigs a textured humanoid (at most
-  320k faces, facing +Z) and saves the rigged GLB. A `.glb` path (up to 100 MB)
-  is uploaded instead of a task id. `--height` is the character height in
-  meters (default 1.7). `--basic-animations` also saves Meshy's walking and
+  380,000 triangles, facing +Z) and saves the rigged GLB. A `.glb` path (up to
+  100 MB) is uploaded instead of a task id. `--height` is the character height
+  in meters (default 1.7). `--height 0` keeps the model's own size. The rig uses
+  Meshy's `meshyrig` skeleton, which keeps the bone names of Meshy API v1. The
+  files are in meters. `--basic-animations` also saves Meshy's walking and
   running clips as `<output>-walking.glb` and `<output>-running.glb` when
   Meshy provides them.
 - `ai-mesh animate <rig task id> --action <id>` applies one library action. Repeat
@@ -285,8 +302,8 @@ A run that waits also prints each job ID to stderr as soon as it is submitted
 
 Pass the same `-m` to `fetch` as you submitted with - Fal routes fetch-by-id
 through a per-model app base. `--no-wait` prints the exact `fetch` command
-(with `-m`) to copy. It works for the single-stage paths (Fal, Meshy
-image-to-3d); Meshy text-to-3d is two-stage and always runs synchronously.
+(with `-m`) to copy. It works for every Fal and Meshy run, including Meshy
+text-to-3d.
 
 ## Development
 
