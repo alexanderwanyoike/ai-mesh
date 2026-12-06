@@ -26,6 +26,8 @@ var (
 	apiKey       string
 	noWait       bool
 	timeoutMin   int
+	topology     string
+	pose         string
 )
 
 var rootCmd = &cobra.Command{
@@ -34,32 +36,43 @@ var rootCmd = &cobra.Command{
 	Long: `ai-mesh generates 3D meshes (GLB) from a text prompt or a reference image.
 It downloads the result from the provider and writes it to a file.
 
-Providers:
-  fal     - Tencent Hunyuan3D 3.1 on Fal, image-to-3d only (requires FAL_API_KEY)
-  meshy   - Meshy, text-to-3d and image-to-3d (requires MESHY_API_KEY)
+A provider (-p) is the host you authenticate against; the model (-m) is the
+generator it runs. Providers and their models:
+  fal    - image-to-3d, requires FAL_API_KEY. Models:
+             hunyuan3d (default), hunyuan3d-rapid, pixal3d, tripo, rodin
+  meshy  - text-to-3d and image-to-3d, requires MESHY_API_KEY. Models:
+             latest (default, Meshy 7.1), meshy-7.1, meshy-6, meshy-6-lite,
+             meshy-t2, meshy-t2.5 (smart topology: built at --faces, no remesh)
+
+Fal is a hosting platform: it runs Tencent's Hunyuan3D, TencentARC's Pixal3D,
+VAST's Tripo, and Deemos' Rodin behind one FAL_API_KEY.
 
 Compose it with ai-img for text -> image -> mesh:
   ai-img "a stone golem" -o golem.png && ai-mesh -i golem.png -o golem.glb`,
 	Example: `  ai-mesh -i character.png -o character.glb
+  ai-mesh -p fal -m tripo -i character.png -o character.glb
   ai-mesh -p meshy "a low-poly treasure chest" -o chest.glb
-  ai-mesh -i sketch.png --faces 100000 --pbr -o sketch.glb`,
+  ai-mesh -i sketch.png --faces 100000 --pbr -o sketch.glb
+  ai-mesh -p meshy -m meshy-t2.5 -i hero.png --faces 25000 --pose a-pose -o hero.glb`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		prompt := ""
 		if len(args) == 1 {
 			prompt = args[0]
 		}
-		return run(prompt)
+		return run(prompt, cmd.Flags().Changed("faces"))
 	},
 }
 
 func init() {
-	rootCmd.Flags().StringVarP(&providerName, "provider", "p", "fal", "provider to use: fal, meshy")
-	rootCmd.Flags().StringVarP(&model, "model", "m", "", "model name/ID (defaults per provider)")
+	rootCmd.Flags().StringVarP(&providerName, "provider", "p", "fal", "provider (host) to use: fal, meshy")
+	rootCmd.Flags().StringVarP(&model, "model", "m", "", "model within the provider (fal: hunyuan3d, pixal3d, tripo, rodin)")
 	rootCmd.Flags().StringVarP(&output, "output", "o", "output.glb", "output file path")
 	rootCmd.Flags().StringVarP(&input, "input", "i", "", "input image for image-to-3d")
-	rootCmd.Flags().IntVar(&faces, "faces", 50000, "target face/polygon count")
+	rootCmd.Flags().IntVar(&faces, "faces", 50000, "target face/polygon count (meshy remeshes to it only when set)")
 	rootCmd.Flags().BoolVar(&pbr, "pbr", false, "request PBR material maps")
+	rootCmd.Flags().StringVar(&topology, "topology", "", "remeshed face type: triangle or quad (meshy only; implies a remesh)")
+	rootCmd.Flags().StringVar(&pose, "pose", "", "character pose: a-pose or t-pose (meshy only)")
 	rootCmd.Flags().StringVarP(&apiKey, "api-key", "k", "", "API key (overrides env var and config)")
 	rootCmd.Flags().BoolVar(&noWait, "no-wait", false, "submit the job, print its ID, and exit (fetch later with 'ai-mesh fetch')")
 	rootCmd.Flags().IntVar(&timeoutMin, "timeout", 30, "minutes to wait for a job before giving up")
@@ -72,7 +85,7 @@ func Execute() {
 	}
 }
 
-func run(prompt string) error {
+func run(prompt string, facesSet bool) error {
 	p := provider.Get(providerName)
 	if p == nil {
 		return fmt.Errorf("unknown provider %q (available: %s)", providerName, strings.Join(provider.List(), ", "))
@@ -89,11 +102,14 @@ func run(prompt string) error {
 	provider.SetWaitTimeout(time.Duration(timeoutMin) * time.Minute)
 
 	req := &provider.GenerateRequest{
-		APIKey:    key,
-		Prompt:    prompt,
-		Model:     model,
-		FaceCount: faces,
-		PBR:       pbr,
+		APIKey:       key,
+		Prompt:       prompt,
+		Model:        model,
+		FaceCount:    faces,
+		FaceCountSet: facesSet,
+		PBR:          pbr,
+		Topology:     topology,
+		Pose:         pose,
 	}
 
 	if input != "" {
@@ -118,8 +134,14 @@ func run(prompt string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "Submitted %s job %s. Fetch it when ready:\n  ai-mesh fetch %s %s -o %s\n",
-			p.Name(), id, p.Name(), id, output)
+		// Echo -m in the fetch hint so the job routes to the right model (Fal uses
+		// a per-model app base for fetch-by-id).
+		modelFlag := ""
+		if model != "" {
+			modelFlag = " -m " + model
+		}
+		fmt.Fprintf(os.Stderr, "Submitted %s job %s. Fetch it when ready:\n  ai-mesh fetch %s %s%s -o %s\n",
+			p.Name(), id, p.Name(), id, modelFlag, output)
 		fmt.Println(id)
 		return nil
 	}
@@ -131,6 +153,9 @@ func run(prompt string) error {
 		fmt.Fprintf(os.Stderr, "Generating mesh from prompt: %q\n", prompt)
 	}
 	fmt.Fprintf(os.Stderr, "Provider: %s | Model: %s\n", p.Name(), modelName)
+	req.OnSubmit = func(id string) {
+		fmt.Fprintf(os.Stderr, "Submitted %s job %s\n", p.Name(), id)
+	}
 
 	resp, err := p.Generate(ctx, req)
 	if err != nil {

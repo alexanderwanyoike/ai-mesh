@@ -2,13 +2,18 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 )
 
 func init() { Register(&Meshy{}) }
 
-const meshyDefaultModel = "meshy-5"
+const meshyDefaultModel = "latest"
+
+// meshySmartTopology holds the models that build the mesh at the requested face
+// count rather than remeshing a dense one.
+var meshySmartTopology = map[string]bool{"meshy-t2": true, "meshy-t2.5": true}
 
 // Meshy implements Provider using the Meshy OpenAPI. It supports both
 // image-to-3d (single stage) and text-to-3d (preview then refine).
@@ -21,6 +26,10 @@ func (m *Meshy) Name() string         { return "meshy" }
 func (m *Meshy) DefaultModel() string { return meshyDefaultModel }
 func (m *Meshy) APIKeyEnv() string    { return "MESHY_API_KEY" }
 func (m *Meshy) APIKeyURL() string    { return "https://www.meshy.ai/api" }
+
+func (m *Meshy) Models() []string {
+	return []string{"latest", "meshy-7.1", "meshy-6", "meshy-6-lite", "meshy-t2", "meshy-t2.5"}
+}
 
 func (m *Meshy) httpClient() *http.Client {
 	if m.HTTPClient != nil {
@@ -40,14 +49,19 @@ type meshyCreateResponse struct {
 	Result string `json:"result"`
 }
 
-type meshyTask struct {
+// meshyTaskStatus is the part of the task object that every Meshy task kind
+// (model, rigging, animation) shares.
+type meshyTaskStatus struct {
 	Status    string `json:"status"`
-	ModelURLs struct {
-		GLB string `json:"glb"`
-	} `json:"model_urls"`
 	TaskError struct {
 		Message string `json:"message"`
 	} `json:"task_error"`
+}
+
+type meshyTask struct {
+	ModelURLs struct {
+		GLB string `json:"glb"`
+	} `json:"model_urls"`
 	ConsumedCredits int `json:"consumed_credits"`
 }
 
@@ -67,13 +81,12 @@ func (m *Meshy) Submit(ctx context.Context, req *GenerateRequest) (string, error
 	}
 	payload := map[string]any{
 		"image_url":      dataURI(req.InputImage, req.InputMIME),
-		"ai_model":       aiModel,
 		"should_texture": true,
 		"enable_pbr":     req.PBR,
 		"target_formats": []string{"glb"},
 	}
-	if req.FaceCount > 0 {
-		payload["target_polycount"] = req.FaceCount
+	if err := meshyGeometry(payload, aiModel, req); err != nil {
+		return "", err
 	}
 
 	var created meshyCreateResponse
@@ -83,6 +96,7 @@ func (m *Meshy) Submit(ctx context.Context, req *GenerateRequest) (string, error
 	if created.Result == "" {
 		return "", fmt.Errorf("meshy create returned no task id")
 	}
+	req.submitted(created.Result)
 	return created.Result, nil
 }
 
@@ -114,8 +128,9 @@ func (m *Meshy) Generate(ctx context.Context, req *GenerateRequest) (*GenerateRe
 }
 
 // Fetch waits for an already-submitted Meshy task (by ID) and returns the
-// result. It auto-detects image-to-3d (v1) vs text-to-3d (v2) tasks.
-func (m *Meshy) Fetch(ctx context.Context, apiKey, taskID string) (*GenerateResponse, error) {
+// result. It auto-detects image-to-3d (v1) vs text-to-3d (v2) tasks, so the
+// model arg is unused.
+func (m *Meshy) Fetch(ctx context.Context, apiKey, model, taskID string) (*GenerateResponse, error) {
 	if apiKey == "" {
 		return nil, fmt.Errorf("no API key provided for meshy")
 	}
@@ -152,11 +167,10 @@ func (m *Meshy) textTo3D(ctx context.Context, apiKey, aiModel string, req *Gener
 	preview := map[string]any{
 		"mode":           "preview",
 		"prompt":         req.Prompt,
-		"ai_model":       aiModel,
 		"target_formats": []string{"glb"},
 	}
-	if req.FaceCount > 0 {
-		preview["target_polycount"] = req.FaceCount
+	if err := meshyGeometry(preview, aiModel, req); err != nil {
+		return nil, err
 	}
 	var previewCreated meshyCreateResponse
 	if err := postJSON(ctx, m.httpClient(), textURL, headers, preview, &previewCreated); err != nil {
@@ -165,6 +179,7 @@ func (m *Meshy) textTo3D(ctx context.Context, apiKey, aiModel string, req *Gener
 	if previewCreated.Result == "" {
 		return nil, fmt.Errorf("meshy preview returned no task id")
 	}
+	req.submitted(previewCreated.Result)
 	if _, err := m.waitForTask(ctx, headers, textURL+"/"+previewCreated.Result); err != nil {
 		return nil, err
 	}
@@ -173,9 +188,12 @@ func (m *Meshy) textTo3D(ctx context.Context, apiKey, aiModel string, req *Gener
 	refine := map[string]any{
 		"mode":            "refine",
 		"preview_task_id": previewCreated.Result,
-		"ai_model":        aiModel,
 		"enable_pbr":      req.PBR,
 		"target_formats":  []string{"glb"},
+	}
+	// Refine accepts only standard models and otherwise inherits the preview's.
+	if !meshySmartTopology[aiModel] {
+		refine["ai_model"] = aiModel
 	}
 	var refineCreated meshyCreateResponse
 	if err := postJSON(ctx, m.httpClient(), textURL, headers, refine, &refineCreated); err != nil {
@@ -184,19 +202,81 @@ func (m *Meshy) textTo3D(ctx context.Context, apiKey, aiModel string, req *Gener
 	if refineCreated.Result == "" {
 		return nil, fmt.Errorf("meshy refine returned no task id")
 	}
+	req.submitted(refineCreated.Result)
 	return m.waitForTask(ctx, headers, textURL+"/"+refineCreated.Result)
 }
 
-// waitForTask polls a Meshy task URL until it SUCCEEDED and returns it.
+// meshyGeometry adds the model and mesh-shaping options that image-to-3d and
+// the text-to-3d preview share.
+func meshyGeometry(payload map[string]any, aiModel string, req *GenerateRequest) error {
+	switch req.Topology {
+	case "", "triangle", "quad":
+	default:
+		return fmt.Errorf("unknown topology %q (want triangle or quad)", req.Topology)
+	}
+	switch req.Pose {
+	case "", "a-pose", "t-pose":
+	default:
+		return fmt.Errorf("unknown pose %q (want a-pose or t-pose)", req.Pose)
+	}
+
+	payload["ai_model"] = aiModel
+	if req.Pose != "" {
+		payload["pose_mode"] = req.Pose
+	}
+	if meshySmartTopology[aiModel] {
+		if req.Topology == "quad" {
+			return fmt.Errorf("smart topology models (%s) build triangle meshes only; drop --topology quad", aiModel)
+		}
+		payload["model_type"] = "smart-topology"
+		// The CLI default is outside smart topology's ranges (meshy-t2 stops at
+		// 15000), so only a chosen count is sent and Meshy picks otherwise.
+		if req.FaceCountSet {
+			payload["target_polycount"] = req.FaceCount
+		}
+		return nil
+	}
+	if req.FaceCount > 0 {
+		payload["target_polycount"] = req.FaceCount
+	}
+	// Standard models ignore target_polycount and topology unless remeshing, and
+	// a remesh replaces Meshy's native mesh, so it turns on only when the user
+	// asks for a face count or a topology.
+	if req.FaceCountSet || req.Topology != "" {
+		payload["should_remesh"] = true
+	}
+	if req.Topology != "" {
+		payload["topology"] = req.Topology
+	}
+	return nil
+}
+
+// waitForTask polls a Meshy model task URL until it SUCCEEDED and returns it.
 func (m *Meshy) waitForTask(ctx context.Context, headers map[string]string, taskURL string) (*meshyTask, error) {
 	var task meshyTask
-	err := poll(ctx, func() (bool, error) {
-		task = meshyTask{}
-		if err := getJSON(ctx, m.httpClient(), taskURL, headers, &task); err != nil {
+	if err := m.awaitTask(ctx, headers, taskURL, &task); err != nil {
+		return nil, err
+	}
+	return &task, nil
+}
+
+// awaitTask polls any Meshy task URL until it SUCCEEDED and decodes the
+// finished task into out.
+func (m *Meshy) awaitTask(ctx context.Context, headers map[string]string, taskURL string, out any) error {
+	return poll(ctx, func() (bool, error) {
+		var raw json.RawMessage
+		if err := getJSON(ctx, m.httpClient(), taskURL, headers, &raw); err != nil {
 			return false, fmt.Errorf("polling task: %w", err)
+		}
+		var task meshyTaskStatus
+		if err := json.Unmarshal(raw, &task); err != nil {
+			return false, fmt.Errorf("decoding task: %w", err)
 		}
 		switch task.Status {
 		case "SUCCEEDED":
+			if err := json.Unmarshal(raw, out); err != nil {
+				return false, fmt.Errorf("decoding task: %w", err)
+			}
 			return true, nil
 		case "PENDING", "IN_PROGRESS":
 			return false, nil
@@ -206,10 +286,6 @@ func (m *Meshy) waitForTask(ctx context.Context, headers map[string]string, task
 			return false, nil
 		}
 	})
-	if err != nil {
-		return nil, err
-	}
-	return &task, nil
 }
 
 func (m *Meshy) headers(apiKey string) map[string]string {
