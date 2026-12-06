@@ -13,10 +13,10 @@ const meshyDefaultModel = "latest"
 
 // meshySmartTopology holds the models that build the mesh at the requested face
 // count rather than remeshing a dense one.
-var meshySmartTopology = map[string]bool{"meshy-t2": true, "meshy-t2.5": true}
+var meshySmartTopology = map[string]bool{"meshy-t2": true, "meshy-t2.5": true, "meshy-smart-topology-latest": true}
 
-// Meshy implements Provider using the Meshy OpenAPI. It supports both
-// image-to-3d (single stage) and text-to-3d (preview then refine).
+// Meshy implements Provider using Meshy API v2. Image-to-3d and text-to-3d
+// each make a textured model in one task.
 type Meshy struct {
 	HTTPClient *http.Client // overridable for tests
 	BaseURL    string       // overridable for tests; default https://api.meshy.ai
@@ -28,7 +28,7 @@ func (m *Meshy) APIKeyEnv() string    { return "MESHY_API_KEY" }
 func (m *Meshy) APIKeyURL() string    { return "https://www.meshy.ai/api" }
 
 func (m *Meshy) Models() []string {
-	return []string{"latest", "meshy-7.5", "meshy-7.1", "meshy-6", "meshy-6-lite", "meshy-t2", "meshy-t2.5"}
+	return []string{"latest", "meshy-7.5", "meshy-7.1", "meshy-6", "meshy-6-lite", "meshy-t2", "meshy-t2.5", "meshy-smart-topology-latest"}
 }
 
 func (m *Meshy) httpClient() *http.Client {
@@ -45,34 +45,28 @@ func (m *Meshy) baseURL() string {
 	return "https://api.meshy.ai"
 }
 
-type meshyCreateResponse struct {
-	Result string `json:"result"`
-}
-
-// meshyTaskStatus is the part of the task object that every Meshy task kind
-// (model, rigging, animation) shares.
-type meshyTaskStatus struct {
+// meshyTask is the API v2 task object. Every create returns it and the tasks
+// route reads it for every task type; only output depends on the type.
+type meshyTask struct {
+	ID        string `json:"id"`
 	Status    string `json:"status"`
 	TaskError struct {
 		Message string `json:"message"`
 	} `json:"task_error"`
+	Output json.RawMessage `json:"output"`
 }
 
-type meshyTask struct {
+type meshyModelOutput struct {
 	ModelURLs struct {
 		GLB string `json:"glb"`
 	} `json:"model_urls"`
-	ConsumedCredits int `json:"consumed_credits"`
 }
 
-// Submit fires a job and returns its task ID. Image-to-3d only: text-to-3d is a
-// two-stage (preview then refine) flow and cannot be detached behind one ID.
+// Submit fires an image-to-3d or a one-call text-to-3d job and returns its
+// task ID.
 func (m *Meshy) Submit(ctx context.Context, req *GenerateRequest) (string, error) {
 	if req.APIKey == "" {
 		return "", fmt.Errorf("no API key provided for meshy")
-	}
-	if req.InputImage == nil {
-		return "", fmt.Errorf("meshy text-to-3d is two-stage and cannot be submitted detached; run without --no-wait")
 	}
 
 	aiModel := req.Model
@@ -80,134 +74,72 @@ func (m *Meshy) Submit(ctx context.Context, req *GenerateRequest) (string, error
 		aiModel = m.DefaultModel()
 	}
 	payload := map[string]any{
-		"image_url":      dataURI(req.InputImage, req.InputMIME),
 		"should_texture": true,
+		"texture_model":  meshyTextureModel(aiModel),
 		"enable_pbr":     req.PBR,
 		"target_formats": []string{"glb"},
 	}
 	if err := meshyGeometry(payload, aiModel, req); err != nil {
 		return "", err
 	}
+	kind := "text-to-3d"
+	if req.InputImage != nil {
+		kind = "image-to-3d"
+		payload["image_url"] = dataURI(req.InputImage, req.InputMIME)
+	} else {
+		payload["prompt"] = req.Prompt
+	}
 
-	var created meshyCreateResponse
-	if err := postJSON(ctx, m.httpClient(), m.baseURL()+"/openapi/v1/image-to-3d", m.headers(req.APIKey), payload, &created); err != nil {
-		return "", fmt.Errorf("creating image-to-3d task: %w", err)
+	id, err := m.createTask(ctx, req.APIKey, "/openapi/v2/"+kind, payload)
+	if err != nil {
+		return "", fmt.Errorf("creating %s task: %w", kind, err)
 	}
-	if created.Result == "" {
-		return "", fmt.Errorf("meshy create returned no task id")
-	}
-	req.submitted(created.Result)
-	return created.Result, nil
+	req.submitted(id)
+	return id, nil
 }
 
 // Generate submits and waits for the result.
 func (m *Meshy) Generate(ctx context.Context, req *GenerateRequest) (*GenerateResponse, error) {
-	if req.APIKey == "" {
-		return nil, fmt.Errorf("no API key provided for meshy")
-	}
-
-	var task *meshyTask
-	var err error
-	if req.InputImage != nil {
-		id, serr := m.Submit(ctx, req)
-		if serr != nil {
-			return nil, serr
-		}
-		task, err = m.waitForTask(ctx, m.headers(req.APIKey), m.baseURL()+"/openapi/v1/image-to-3d/"+id)
-	} else {
-		aiModel := req.Model
-		if aiModel == "" {
-			aiModel = m.DefaultModel()
-		}
-		task, err = m.textTo3D(ctx, req.APIKey, aiModel, req)
-	}
+	id, err := m.Submit(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	return m.resultFromTask(ctx, task)
+	return m.Fetch(ctx, req.APIKey, req.Model, id)
 }
 
 // Fetch waits for an already-submitted Meshy task (by ID) and returns the
-// result. It auto-detects image-to-3d (v1) vs text-to-3d (v2) tasks, so the
-// model arg is unused.
+// result. The tasks route reads every task type, so the model arg is unused.
 func (m *Meshy) Fetch(ctx context.Context, apiKey, model, taskID string) (*GenerateResponse, error) {
 	if apiKey == "" {
 		return nil, fmt.Errorf("no API key provided for meshy")
 	}
-	headers := m.headers(apiKey)
-	taskURL := m.baseURL() + "/openapi/v1/image-to-3d/" + taskID
-	var probe meshyTask
-	if err := getJSON(ctx, m.httpClient(), taskURL, headers, &probe); err != nil {
-		// Not an image task; try the text-to-3d endpoint.
-		taskURL = m.baseURL() + "/openapi/v2/text-to-3d/" + taskID
-	}
-	task, err := m.waitForTask(ctx, headers, taskURL)
-	if err != nil {
+	var output meshyModelOutput
+	if err := m.awaitTask(ctx, apiKey, taskID, &output); err != nil {
 		return nil, err
 	}
-	return m.resultFromTask(ctx, task)
-}
-
-func (m *Meshy) resultFromTask(ctx context.Context, task *meshyTask) (*GenerateResponse, error) {
-	if task.ModelURLs.GLB == "" {
+	glb := output.ModelURLs.GLB
+	if glb == "" {
 		return nil, fmt.Errorf("meshy task had no GLB URL")
 	}
-	data, err := download(ctx, m.httpClient(), task.ModelURLs.GLB)
+	data, err := download(ctx, m.httpClient(), glb)
 	if err != nil {
 		return nil, err
 	}
-	return &GenerateResponse{ModelData: data, Format: "glb", URL: task.ModelURLs.GLB}, nil
+	return &GenerateResponse{ModelData: data, Format: "glb", URL: glb}, nil
 }
 
-func (m *Meshy) textTo3D(ctx context.Context, apiKey, aiModel string, req *GenerateRequest) (*meshyTask, error) {
-	headers := m.headers(apiKey)
-	textURL := m.baseURL() + "/openapi/v2/text-to-3d"
-
-	// Stage 1: preview (geometry).
-	preview := map[string]any{
-		"mode":           "preview",
-		"prompt":         req.Prompt,
-		"target_formats": []string{"glb"},
+// meshyTextureModel picks the texture model that Meshy's v2 migration table
+// gives for what v1 used with aiModel. The textures stay the same, except for
+// meshy-6: v2 has no Meshy 6 texture model, and meshy-7 is the closest match.
+func meshyTextureModel(aiModel string) string {
+	if aiModel == "meshy-6-lite" {
+		return "meshy-6-lite"
 	}
-	if err := meshyGeometry(preview, aiModel, req); err != nil {
-		return nil, err
-	}
-	var previewCreated meshyCreateResponse
-	if err := postJSON(ctx, m.httpClient(), textURL, headers, preview, &previewCreated); err != nil {
-		return nil, fmt.Errorf("creating text-to-3d preview: %w", err)
-	}
-	if previewCreated.Result == "" {
-		return nil, fmt.Errorf("meshy preview returned no task id")
-	}
-	req.submitted(previewCreated.Result)
-	if _, err := m.waitForTask(ctx, headers, textURL+"/"+previewCreated.Result); err != nil {
-		return nil, err
-	}
-
-	// Stage 2: refine (texture) using the preview task id.
-	refine := map[string]any{
-		"mode":            "refine",
-		"preview_task_id": previewCreated.Result,
-		"enable_pbr":      req.PBR,
-		"target_formats":  []string{"glb"},
-	}
-	// Refine accepts only standard models and otherwise inherits the preview's.
-	if !meshySmartTopology[aiModel] {
-		refine["ai_model"] = aiModel
-	}
-	var refineCreated meshyCreateResponse
-	if err := postJSON(ctx, m.httpClient(), textURL, headers, refine, &refineCreated); err != nil {
-		return nil, fmt.Errorf("creating text-to-3d refine: %w", err)
-	}
-	if refineCreated.Result == "" {
-		return nil, fmt.Errorf("meshy refine returned no task id")
-	}
-	req.submitted(refineCreated.Result)
-	return m.waitForTask(ctx, headers, textURL+"/"+refineCreated.Result)
+	return "meshy-7"
 }
 
 // meshyGeometry adds the model and mesh-shaping options that image-to-3d and
-// the text-to-3d preview share.
+// text-to-3d share.
 func meshyGeometry(payload map[string]any, aiModel string, req *GenerateRequest) error {
 	switch req.Topology {
 	case "", "triangle", "quad":
@@ -228,7 +160,6 @@ func meshyGeometry(payload map[string]any, aiModel string, req *GenerateRequest)
 		if req.Topology == "quad" {
 			return fmt.Errorf("smart topology models (%s) build triangle meshes only; drop --topology quad", aiModel)
 		}
-		payload["model_type"] = "smart-topology"
 		// The CLI default is outside smart topology's ranges (meshy-t2 stops at
 		// 15000), so only a chosen count is sent and Meshy picks otherwise.
 		if req.FaceCountSet {
@@ -251,35 +182,33 @@ func meshyGeometry(payload map[string]any, aiModel string, req *GenerateRequest)
 	return nil
 }
 
-// waitForTask polls a Meshy model task URL until it SUCCEEDED and returns it.
-func (m *Meshy) waitForTask(ctx context.Context, headers map[string]string, taskURL string) (*meshyTask, error) {
-	var task meshyTask
-	if err := m.awaitTask(ctx, headers, taskURL, &task); err != nil {
-		return nil, err
+// createTask posts an API v2 create and returns the new task's id.
+func (m *Meshy) createTask(ctx context.Context, apiKey, path string, payload any) (string, error) {
+	var created meshyTask
+	if err := postJSON(ctx, m.httpClient(), m.baseURL()+path, m.headers(apiKey), payload, &created); err != nil {
+		return "", err
 	}
-	return &task, nil
+	if created.ID == "" {
+		return "", fmt.Errorf("meshy returned no task id")
+	}
+	return created.ID, nil
 }
 
-// awaitTask polls any Meshy task URL until it SUCCEEDED and decodes the
-// finished task into out.
-func (m *Meshy) awaitTask(ctx context.Context, headers map[string]string, taskURL string, out any) error {
+// awaitTask polls a task on the API v2 tasks route until it SUCCEEDED and
+// decodes its output into out.
+func (m *Meshy) awaitTask(ctx context.Context, apiKey, taskID string, out any) error {
+	taskURL := m.baseURL() + "/openapi/v2/tasks/" + taskID
 	return poll(ctx, func() (bool, error) {
-		var raw json.RawMessage
-		if err := getJSON(ctx, m.httpClient(), taskURL, headers, &raw); err != nil {
+		var task meshyTask
+		if err := getJSON(ctx, m.httpClient(), taskURL, m.headers(apiKey), &task); err != nil {
 			return false, fmt.Errorf("polling task: %w", err)
-		}
-		var task meshyTaskStatus
-		if err := json.Unmarshal(raw, &task); err != nil {
-			return false, fmt.Errorf("decoding task: %w", err)
 		}
 		switch task.Status {
 		case "SUCCEEDED":
-			if err := json.Unmarshal(raw, out); err != nil {
-				return false, fmt.Errorf("decoding task: %w", err)
+			if err := json.Unmarshal(task.Output, out); err != nil {
+				return false, fmt.Errorf("decoding task output: %w", err)
 			}
 			return true, nil
-		case "PENDING", "IN_PROGRESS":
-			return false, nil
 		case "FAILED", "CANCELED":
 			return false, fmt.Errorf("meshy task %s: %s", task.Status, task.TaskError.Message)
 		default:

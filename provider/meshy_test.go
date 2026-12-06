@@ -11,35 +11,114 @@ import (
 	"time"
 )
 
-func TestMeshyImageToMesh(t *testing.T) {
+const (
+	meshyImagePath = "/openapi/v2/image-to-3d"
+	meshyTextPath  = "/openapi/v2/text-to-3d"
+)
+
+// meshyStub is a Meshy API v2 server. Each create route answers with a task
+// object whose id is taskID. The tasks route serves the statuses in waiting
+// first, then the finished task. Any other path, such as a v1 route, gets 404.
+type meshyStub struct {
+	srv     *httptest.Server
+	taskID  string
+	waiting []string                  // statuses to serve before the finished task
+	reads   int                       // reads on the tasks route
+	task    map[string]any            // the finished task the tasks route serves
+	bodies  map[string]map[string]any // create bodies by path
+	auth    string
+}
+
+func newMeshyStub(t *testing.T, taskID string) *meshyStub {
+	t.Helper()
 	pollInterval = time.Millisecond
 
-	var srvURL string
-	var gotPayload map[string]any
-	var gotAuth string
-
+	s := &meshyStub{taskID: taskID, bodies: map[string]map[string]any{}}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/openapi/v1/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = r.Header.Get("Authorization")
-		_ = json.NewDecoder(r.Body).Decode(&gotPayload)
-		writeJSON(w, map[string]any{"result": "img-1"})
+	create := func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		s.auth = r.Header.Get("Authorization")
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		s.bodies[r.URL.Path] = body
+		w.WriteHeader(http.StatusAccepted)
+		writeJSON(w, map[string]any{"id": s.taskID, "status": "PENDING", "output": nil})
+	}
+	mux.HandleFunc(meshyImagePath, create)
+	mux.HandleFunc(meshyTextPath, create)
+	mux.HandleFunc("/openapi/v2/tasks/"+taskID, func(w http.ResponseWriter, r *http.Request) {
+		s.reads++
+		if len(s.waiting) > 0 {
+			status := s.waiting[0]
+			s.waiting = s.waiting[1:]
+			writeJSON(w, map[string]any{"id": s.taskID, "status": status, "task_error": nil, "output": nil})
+			return
+		}
+		writeJSON(w, s.task)
 	})
-	mux.HandleFunc("/openapi/v1/image-to-3d/img-1", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{
-			"status":     "SUCCEEDED",
-			"model_urls": map[string]any{"glb": srvURL + "/m.glb"},
-		})
-	})
-	mux.HandleFunc("/m.glb", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("MESHY_GLB"))
-	})
+	mux.HandleFunc("/m.glb", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("MESHY_GLB")) })
+	s.srv = httptest.NewServer(mux)
+	t.Cleanup(s.srv.Close)
 
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	srvURL = srv.URL
+	s.task = map[string]any{
+		"id":         taskID,
+		"status":     "SUCCEEDED",
+		"task_error": nil,
+		"output":     map[string]any{"model_urls": map[string]any{"glb": s.srv.URL + "/m.glb"}},
+	}
+	return s
+}
 
-	m := &Meshy{HTTPClient: srv.Client(), BaseURL: srv.URL}
-	resp, err := m.Generate(context.Background(), &GenerateRequest{
+func (s *meshyStub) meshy() *Meshy {
+	return &Meshy{HTTPClient: s.srv.Client(), BaseURL: s.srv.URL}
+}
+
+// meshyImagePayload runs an image Submit and returns the body Meshy received.
+func meshyImagePayload(t *testing.T, req *GenerateRequest) (map[string]any, error) {
+	t.Helper()
+	s := newMeshyStub(t, "task-1")
+	req.APIKey = "k"
+	if req.InputImage == nil {
+		req.InputImage, req.InputMIME = []byte("x"), "image/png"
+	}
+	_, err := s.meshy().Submit(context.Background(), req)
+	return s.bodies[meshyImagePath], err
+}
+
+// meshyTextPayload runs a text Submit and returns the body Meshy received.
+func meshyTextPayload(t *testing.T, req *GenerateRequest) (map[string]any, error) {
+	t.Helper()
+	s := newMeshyStub(t, "task-1")
+	req.APIKey = "k"
+	if req.Prompt == "" {
+		req.Prompt = "a crate"
+	}
+	_, err := s.meshy().Submit(context.Background(), req)
+	return s.bodies[meshyTextPath], err
+}
+
+// meshyPayloads runs the request as image to 3D and as text to 3D, since both
+// take the same geometry and texture options.
+func meshyPayloads(t *testing.T, req GenerateRequest) map[string]map[string]any {
+	t.Helper()
+	image, text := req, req
+	imageBody, err := meshyImagePayload(t, &image)
+	if err != nil {
+		t.Fatalf("image Submit: %v", err)
+	}
+	textBody, err := meshyTextPayload(t, &text)
+	if err != nil {
+		t.Fatalf("text Submit: %v", err)
+	}
+	return map[string]map[string]any{"image": imageBody, "text": textBody}
+}
+
+func TestMeshyImageToMesh(t *testing.T) {
+	s := newMeshyStub(t, "img-1")
+	resp, err := s.meshy().Generate(context.Background(), &GenerateRequest{
 		APIKey:     "test-key",
 		InputImage: []byte("imagebytes"),
 		InputMIME:  "image/png",
@@ -51,92 +130,85 @@ func TestMeshyImageToMesh(t *testing.T) {
 	if string(resp.ModelData) != "MESHY_GLB" {
 		t.Errorf("ModelData = %q", resp.ModelData)
 	}
-	if gotAuth != "Bearer test-key" {
-		t.Errorf("Authorization = %q, want Bearer test-key", gotAuth)
+	if s.auth != "Bearer test-key" {
+		t.Errorf("Authorization = %q, want Bearer test-key", s.auth)
 	}
-	if img, _ := gotPayload["image_url"].(string); !strings.HasPrefix(img, "data:image/png;base64,") {
+	got := s.bodies[meshyImagePath]
+	if img, _ := got["image_url"].(string); !strings.HasPrefix(img, "data:image/png;base64,") {
 		t.Errorf("image_url = %q, want data URI", img)
 	}
-	if gotPayload["should_texture"].(bool) != true {
-		t.Errorf("should_texture = %v, want true", gotPayload["should_texture"])
+	if got["should_texture"] != true {
+		t.Errorf("should_texture = %v, want true", got["should_texture"])
 	}
-	if gotPayload["target_polycount"].(float64) != 30000 {
-		t.Errorf("target_polycount = %v", gotPayload["target_polycount"])
+	if got["target_polycount"] != float64(30000) {
+		t.Errorf("target_polycount = %v", got["target_polycount"])
+	}
+	if !reflect.DeepEqual(got["target_formats"], []any{"glb"}) {
+		t.Errorf("target_formats = %v, want [glb]", got["target_formats"])
 	}
 }
 
-func TestMeshyTextToMeshTwoStage(t *testing.T) {
-	pollInterval = time.Millisecond
-
-	var srvURL string
-	var modes []string
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/openapi/v2/text-to-3d", func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		mode, _ := body["mode"].(string)
-		modes = append(modes, mode)
-		if mode == "preview" {
-			writeJSON(w, map[string]any{"result": "prev-1"})
-			return
-		}
-		// refine: must carry the preview task id
-		if body["preview_task_id"] != "prev-1" {
-			t.Errorf("refine preview_task_id = %v, want prev-1", body["preview_task_id"])
-		}
-		writeJSON(w, map[string]any{"result": "ref-1"})
-	})
-	mux.HandleFunc("/openapi/v2/text-to-3d/prev-1", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{"status": "SUCCEEDED", "model_urls": map[string]any{}})
-	})
-	mux.HandleFunc("/openapi/v2/text-to-3d/ref-1", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{
-			"status":     "SUCCEEDED",
-			"model_urls": map[string]any{"glb": srvURL + "/t.glb"},
-		})
-	})
-	mux.HandleFunc("/t.glb", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("TEXT_GLB"))
-	})
-
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	srvURL = srv.URL
-
-	m := &Meshy{HTTPClient: srv.Client(), BaseURL: srv.URL}
-	resp, err := m.Generate(context.Background(), &GenerateRequest{APIKey: "test-key", Prompt: "a low-poly chest"})
+func TestMeshyTextToMeshInOneCall(t *testing.T) {
+	s := newMeshyStub(t, "txt-1")
+	resp, err := s.meshy().Generate(context.Background(), &GenerateRequest{APIKey: "test-key", Prompt: "a low-poly chest", PBR: true})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	if string(resp.ModelData) != "TEXT_GLB" {
-		t.Errorf("ModelData = %q, want TEXT_GLB", resp.ModelData)
+	if string(resp.ModelData) != "MESHY_GLB" {
+		t.Errorf("ModelData = %q, want MESHY_GLB", resp.ModelData)
 	}
-	if len(modes) != 2 || modes[0] != "preview" || modes[1] != "refine" {
-		t.Errorf("modes = %v, want [preview refine]", modes)
+	got := s.bodies[meshyTextPath]
+	if got["prompt"] != "a low-poly chest" {
+		t.Errorf("prompt = %v", got["prompt"])
+	}
+	for _, legacy := range []string{"mode", "preview_task_id"} {
+		if v, ok := got[legacy]; ok {
+			t.Errorf("%s = %v, want it left out of a one-call task", legacy, v)
+		}
+	}
+	if got["should_texture"] != true || got["enable_pbr"] != true {
+		t.Errorf("should_texture = %v, enable_pbr = %v, want true, true", got["should_texture"], got["enable_pbr"])
+	}
+	if !reflect.DeepEqual(got["target_formats"], []any{"glb"}) {
+		t.Errorf("target_formats = %v, want [glb]", got["target_formats"])
 	}
 }
 
 func TestMeshyTaskFailed(t *testing.T) {
-	pollInterval = time.Millisecond
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/openapi/v1/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{"result": "img-1"})
-	})
-	mux.HandleFunc("/openapi/v1/image-to-3d/img-1", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{
-			"status":     "FAILED",
-			"task_error": map[string]any{"message": "bad image"},
-		})
-	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-
-	m := &Meshy{HTTPClient: srv.Client(), BaseURL: srv.URL}
-	_, err := m.Generate(context.Background(), &GenerateRequest{APIKey: "test-key", InputImage: []byte("x"), InputMIME: "image/png"})
+	s := newMeshyStub(t, "img-1")
+	s.task = map[string]any{
+		"id":         "img-1",
+		"status":     "FAILED",
+		"task_error": map[string]any{"type": "invalid_input", "message": "bad image"},
+		"output":     nil,
+	}
+	_, err := s.meshy().Generate(context.Background(), &GenerateRequest{APIKey: "test-key", InputImage: []byte("x"), InputMIME: "image/png"})
 	if err == nil || !strings.Contains(err.Error(), "bad image") {
 		t.Errorf("expected failed-task error, got %v", err)
+	}
+}
+
+func TestMeshyWaitsForTheTask(t *testing.T) {
+	s := newMeshyStub(t, "img-1")
+	s.waiting = []string{"PENDING", "IN_PROGRESS"}
+	resp, err := s.meshy().Generate(context.Background(), &GenerateRequest{APIKey: "k", InputImage: []byte("x"), InputMIME: "image/png"})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	if string(resp.ModelData) != "MESHY_GLB" {
+		t.Errorf("ModelData = %q, want MESHY_GLB", resp.ModelData)
+	}
+	if s.reads != 3 {
+		t.Errorf("task reads = %d, want 3", s.reads)
+	}
+}
+
+func TestMeshyTaskCanceled(t *testing.T) {
+	s := newMeshyStub(t, "img-1")
+	s.task = map[string]any{"id": "img-1", "status": "CANCELED", "task_error": nil, "output": nil}
+	_, err := s.meshy().Fetch(context.Background(), "k", "", "img-1")
+	if err == nil || !strings.Contains(err.Error(), "CANCELED") {
+		t.Errorf("expected canceled-task error, got %v", err)
 	}
 }
 
@@ -148,319 +220,240 @@ func TestMeshyRequiresKey(t *testing.T) {
 	}
 }
 
-func TestMeshySubmitImageReturnsID(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/openapi/v1/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{"result": "task-xyz"})
-	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-
-	m := &Meshy{HTTPClient: srv.Client(), BaseURL: srv.URL}
-	id, err := m.Submit(context.Background(), &GenerateRequest{APIKey: "k", InputImage: []byte("x"), InputMIME: "image/png"})
-	if err != nil {
-		t.Fatalf("Submit: %v", err)
-	}
-	if id != "task-xyz" {
-		t.Errorf("id = %q, want task-xyz", id)
+func TestMeshySubmitReturnsID(t *testing.T) {
+	for name, req := range map[string]*GenerateRequest{
+		"image": {APIKey: "k", InputImage: []byte("x"), InputMIME: "image/png"},
+		"text":  {APIKey: "k", Prompt: "a chest"},
+	} {
+		s := newMeshyStub(t, "task-xyz")
+		id, err := s.meshy().Submit(context.Background(), req)
+		if err != nil {
+			t.Fatalf("%s Submit: %v", name, err)
+		}
+		if id != "task-xyz" {
+			t.Errorf("%s id = %q, want task-xyz", name, id)
+		}
 	}
 }
 
-func TestMeshySubmitTextRejected(t *testing.T) {
-	m := &Meshy{}
-	_, err := m.Submit(context.Background(), &GenerateRequest{APIKey: "k", Prompt: "a chest"})
-	if err == nil || !strings.Contains(err.Error(), "two-stage") {
-		t.Errorf("expected two-stage rejection, got %v", err)
-	}
-}
-
-func TestMeshyFetchImageByID(t *testing.T) {
-	pollInterval = time.Millisecond
-
-	var srvURL string
-	mux := http.NewServeMux()
-	mux.HandleFunc("/openapi/v1/image-to-3d/task-7", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{
-			"status":     "SUCCEEDED",
-			"model_urls": map[string]any{"glb": srvURL + "/m.glb"},
-		})
-	})
-	mux.HandleFunc("/m.glb", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("MFETCH")) })
-
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	srvURL = srv.URL
-
-	m := &Meshy{HTTPClient: srv.Client(), BaseURL: srv.URL}
-	resp, err := m.Fetch(context.Background(), "k", "", "task-7")
+func TestMeshyFetchByID(t *testing.T) {
+	s := newMeshyStub(t, "task-7")
+	resp, err := s.meshy().Fetch(context.Background(), "k", "", "task-7")
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
-	if string(resp.ModelData) != "MFETCH" {
-		t.Errorf("ModelData = %q, want MFETCH", resp.ModelData)
+	if string(resp.ModelData) != "MESHY_GLB" {
+		t.Errorf("ModelData = %q, want MESHY_GLB", resp.ModelData)
 	}
 }
 
-// meshySubmitPayload runs Submit against a stub create endpoint and returns the
-// body Meshy received.
-func meshySubmitPayload(t *testing.T, req *GenerateRequest) (map[string]any, error) {
-	t.Helper()
-	var got map[string]any
-	mux := http.NewServeMux()
-	mux.HandleFunc("/openapi/v1/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewDecoder(r.Body).Decode(&got)
-		writeJSON(w, map[string]any{"result": "task-1"})
-	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-
-	req.APIKey = "k"
-	if req.InputImage == nil {
-		req.InputImage, req.InputMIME = []byte("x"), "image/png"
-	}
-	m := &Meshy{HTTPClient: srv.Client(), BaseURL: srv.URL}
-	_, err := m.Submit(context.Background(), req)
-	return got, err
-}
-
-func TestMeshyImageDefaultsToLatest(t *testing.T) {
-	got, err := meshySubmitPayload(t, &GenerateRequest{})
-	if err != nil {
-		t.Fatalf("Submit: %v", err)
-	}
-	if got["ai_model"] != "latest" {
-		t.Errorf("ai_model = %v, want latest", got["ai_model"])
-	}
-}
-
-// meshyTextPayloads runs a text-to-3d Generate against stub endpoints and
-// returns the preview and refine bodies Meshy received.
-func meshyTextPayloads(t *testing.T, req *GenerateRequest) (preview, refine map[string]any) {
-	t.Helper()
-	pollInterval = time.Millisecond
-
-	var srvURL string
-	mux := http.NewServeMux()
-	mux.HandleFunc("/openapi/v2/text-to-3d", func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		if body["mode"] == "preview" {
-			preview = body
-			writeJSON(w, map[string]any{"result": "prev-1"})
-			return
+func TestMeshyDefaultsToLatest(t *testing.T) {
+	for kind, got := range meshyPayloads(t, GenerateRequest{}) {
+		if got["ai_model"] != "latest" {
+			t.Errorf("%s ai_model = %v, want latest", kind, got["ai_model"])
 		}
-		refine = body
-		writeJSON(w, map[string]any{"result": "ref-1"})
-	})
-	mux.HandleFunc("/openapi/v2/text-to-3d/prev-1", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{"status": "SUCCEEDED"})
-	})
-	mux.HandleFunc("/openapi/v2/text-to-3d/ref-1", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{"status": "SUCCEEDED", "model_urls": map[string]any{"glb": srvURL + "/t.glb"}})
-	})
-	mux.HandleFunc("/t.glb", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("GLB")) })
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	srvURL = srv.URL
+	}
+}
 
-	req.APIKey = "k"
-	if req.Prompt == "" {
-		req.Prompt = "a crate"
+func TestMeshyTextureModelFollowsMigrationTable(t *testing.T) {
+	for aiModel, want := range map[string]string{
+		"latest":       "meshy-7",
+		"meshy-7.5":    "meshy-7",
+		"meshy-7.1":    "meshy-7",
+		"meshy-6":      "meshy-7",
+		"meshy-6-lite": "meshy-6-lite",
+		"meshy-t2":     "meshy-7",
+		"meshy-t2.5":   "meshy-7",
+		// Meshy points this alias at its newest Smart Topology model.
+		"meshy-smart-topology-latest": "meshy-7",
+	} {
+		for kind, got := range meshyPayloads(t, GenerateRequest{Model: aiModel}) {
+			if got["texture_model"] != want {
+				t.Errorf("%s %s texture_model = %v, want %s", kind, aiModel, got["texture_model"], want)
+			}
+		}
 	}
-	m := &Meshy{HTTPClient: srv.Client(), BaseURL: srv.URL}
-	if _, err := m.Generate(context.Background(), req); err != nil {
-		t.Fatalf("Generate: %v", err)
-	}
-	return preview, refine
 }
 
 func TestMeshyRemeshesWhenFacesSet(t *testing.T) {
-	got, err := meshySubmitPayload(t, &GenerateRequest{FaceCount: 25000, FaceCountSet: true})
-	if err != nil {
-		t.Fatalf("Submit: %v", err)
-	}
-	if got["should_remesh"] != true {
-		t.Errorf("should_remesh = %v, want true", got["should_remesh"])
-	}
-	if got["target_polycount"] != float64(25000) {
-		t.Errorf("target_polycount = %v, want 25000", got["target_polycount"])
-	}
-
-	preview, _ := meshyTextPayloads(t, &GenerateRequest{FaceCount: 25000, FaceCountSet: true})
-	if preview["should_remesh"] != true || preview["target_polycount"] != float64(25000) {
-		t.Errorf("preview should_remesh = %v, target_polycount = %v, want true, 25000",
-			preview["should_remesh"], preview["target_polycount"])
+	for kind, got := range meshyPayloads(t, GenerateRequest{FaceCount: 25000, FaceCountSet: true}) {
+		if got["should_remesh"] != true || got["target_polycount"] != float64(25000) {
+			t.Errorf("%s should_remesh = %v, target_polycount = %v, want true, 25000",
+				kind, got["should_remesh"], got["target_polycount"])
+		}
 	}
 }
 
 func TestMeshyKeepsNativeMeshWhenFacesDefaulted(t *testing.T) {
-	got, err := meshySubmitPayload(t, &GenerateRequest{FaceCount: 50000})
-	if err != nil {
-		t.Fatalf("Submit: %v", err)
-	}
-	if _, ok := got["should_remesh"]; ok {
-		t.Errorf("should_remesh = %v, want it left out", got["should_remesh"])
+	for kind, got := range meshyPayloads(t, GenerateRequest{FaceCount: 50000}) {
+		if v, ok := got["should_remesh"]; ok {
+			t.Errorf("%s should_remesh = %v, want it left out", kind, v)
+		}
 	}
 }
 
 func TestMeshySmartTopology(t *testing.T) {
-	got, err := meshySubmitPayload(t, &GenerateRequest{Model: "meshy-t2.5", FaceCount: 25000, FaceCountSet: true})
-	if err != nil {
-		t.Fatalf("Submit: %v", err)
+	for _, model := range []string{"meshy-t2.5", "meshy-smart-topology-latest"} {
+		testMeshySmartTopology(t, model)
 	}
-	if got["model_type"] != "smart-topology" {
-		t.Errorf("model_type = %v, want smart-topology", got["model_type"])
-	}
-	if got["ai_model"] != "meshy-t2.5" {
-		t.Errorf("ai_model = %v, want meshy-t2.5", got["ai_model"])
-	}
-	if got["target_polycount"] != float64(25000) {
-		t.Errorf("target_polycount = %v, want 25000", got["target_polycount"])
-	}
-	for _, rejected := range []string{"should_remesh", "topology", "image_enhancement", "remove_lighting"} {
-		if v, ok := got[rejected]; ok {
-			t.Errorf("%s = %v, want it left out for smart topology", rejected, v)
+}
+
+func testMeshySmartTopology(t *testing.T, model string) {
+	t.Helper()
+	for kind, got := range meshyPayloads(t, GenerateRequest{Model: model, FaceCount: 25000, FaceCountSet: true}) {
+		if got["ai_model"] != model {
+			t.Errorf("%s ai_model = %v, want %s", kind, got["ai_model"], model)
+		}
+		if got["target_polycount"] != float64(25000) {
+			t.Errorf("%s target_polycount = %v, want 25000", kind, got["target_polycount"])
+		}
+		// v2 picks Smart Topology from ai_model alone, so model_type is not sent.
+		for _, rejected := range []string{"model_type", "should_remesh", "topology", "image_enhancement", "remove_lighting"} {
+			if v, ok := got[rejected]; ok {
+				t.Errorf("%s %s %s = %v, want it left out for smart topology", kind, model, rejected, v)
+			}
 		}
 	}
 }
 
 func TestMeshySmartTopologyLeavesDefaultFacesToMeshy(t *testing.T) {
-	got, err := meshySubmitPayload(t, &GenerateRequest{Model: "meshy-t2", FaceCount: 50000})
-	if err != nil {
-		t.Fatalf("Submit: %v", err)
-	}
-	if v, ok := got["target_polycount"]; ok {
-		t.Errorf("target_polycount = %v, want it left out", v)
-	}
-}
-
-func TestMeshyTextSmartTopology(t *testing.T) {
-	preview, refine := meshyTextPayloads(t, &GenerateRequest{Model: "meshy-t2", FaceCount: 8000, FaceCountSet: true})
-	if preview["model_type"] != "smart-topology" || preview["ai_model"] != "meshy-t2" {
-		t.Errorf("preview model_type = %v, ai_model = %v, want smart-topology, meshy-t2",
-			preview["model_type"], preview["ai_model"])
-	}
-	if v, ok := refine["ai_model"]; ok {
-		t.Errorf("refine ai_model = %v, want it left out so the preview's is inherited", v)
+	for kind, got := range meshyPayloads(t, GenerateRequest{Model: "meshy-t2", FaceCount: 50000}) {
+		if v, ok := got["target_polycount"]; ok {
+			t.Errorf("%s target_polycount = %v, want it left out", kind, v)
+		}
 	}
 }
 
 func TestMeshyTopologyRemeshes(t *testing.T) {
-	got, err := meshySubmitPayload(t, &GenerateRequest{FaceCount: 50000, Topology: "quad"})
-	if err != nil {
-		t.Fatalf("Submit: %v", err)
-	}
-	if got["topology"] != "quad" {
-		t.Errorf("topology = %v, want quad", got["topology"])
-	}
-	if got["should_remesh"] != true {
-		t.Errorf("should_remesh = %v, want true since topology only applies to a remesh", got["should_remesh"])
+	for kind, got := range meshyPayloads(t, GenerateRequest{FaceCount: 50000, Topology: "quad"}) {
+		if got["topology"] != "quad" {
+			t.Errorf("%s topology = %v, want quad", kind, got["topology"])
+		}
+		if got["should_remesh"] != true {
+			t.Errorf("%s should_remesh = %v, want true since topology only applies to a remesh", kind, got["should_remesh"])
+		}
 	}
 }
 
 func TestMeshySmartTopologyTopology(t *testing.T) {
-	got, err := meshySubmitPayload(t, &GenerateRequest{Model: "meshy-t2", Topology: "triangle"})
-	if err != nil {
-		t.Fatalf("Submit: %v", err)
-	}
-	if v, ok := got["topology"]; ok {
-		t.Errorf("topology = %v, want it left out for smart topology", v)
+	for kind, got := range meshyPayloads(t, GenerateRequest{Model: "meshy-t2", Topology: "triangle"}) {
+		if v, ok := got["topology"]; ok {
+			t.Errorf("%s topology = %v, want it left out for smart topology", kind, v)
+		}
 	}
 
-	_, err = meshySubmitPayload(t, &GenerateRequest{Model: "meshy-t2", Topology: "quad"})
+	_, err := meshyImagePayload(t, &GenerateRequest{Model: "meshy-t2", Topology: "quad"})
 	if err == nil || !strings.Contains(err.Error(), "quad") {
 		t.Errorf("expected quad rejection for smart topology, got %v", err)
 	}
 }
 
 func TestMeshyUnknownTopology(t *testing.T) {
-	_, err := meshySubmitPayload(t, &GenerateRequest{Topology: "hex"})
+	_, err := meshyImagePayload(t, &GenerateRequest{Topology: "hex"})
 	if err == nil || !strings.Contains(err.Error(), "topology") {
 		t.Errorf("expected unknown-topology error, got %v", err)
 	}
 }
 
+func TestMeshyPBR(t *testing.T) {
+	for kind, got := range meshyPayloads(t, GenerateRequest{PBR: true}) {
+		if got["enable_pbr"] != true {
+			t.Errorf("%s enable_pbr = %v, want true", kind, got["enable_pbr"])
+		}
+	}
+}
+
 func TestMeshyPose(t *testing.T) {
 	for _, model := range []string{"latest", "meshy-t2.5"} {
-		got, err := meshySubmitPayload(t, &GenerateRequest{Model: model, Pose: "a-pose"})
-		if err != nil {
-			t.Fatalf("Submit %s: %v", model, err)
+		for kind, got := range meshyPayloads(t, GenerateRequest{Model: model, Pose: "a-pose"}) {
+			if got["pose_mode"] != "a-pose" {
+				t.Errorf("%s %s pose_mode = %v, want a-pose", kind, model, got["pose_mode"])
+			}
 		}
-		if got["pose_mode"] != "a-pose" {
-			t.Errorf("%s pose_mode = %v, want a-pose", model, got["pose_mode"])
-		}
-	}
-
-	preview, refine := meshyTextPayloads(t, &GenerateRequest{Pose: "t-pose"})
-	if preview["pose_mode"] != "t-pose" {
-		t.Errorf("preview pose_mode = %v, want t-pose", preview["pose_mode"])
-	}
-	if v, ok := refine["pose_mode"]; ok {
-		t.Errorf("refine pose_mode = %v, want it left out", v)
 	}
 }
 
 func TestMeshyUnknownPose(t *testing.T) {
-	_, err := meshySubmitPayload(t, &GenerateRequest{Pose: "star"})
+	_, err := meshyImagePayload(t, &GenerateRequest{Pose: "star"})
 	if err == nil || !strings.Contains(err.Error(), "pose") {
 		t.Errorf("expected unknown-pose error, got %v", err)
 	}
 }
 
 func TestMeshyReportsSubmittedTaskIDs(t *testing.T) {
-	pollInterval = time.Millisecond
-
-	var srvURL string
-	mux := http.NewServeMux()
-	mux.HandleFunc("/openapi/v1/image-to-3d", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{"result": "img-1"})
-	})
-	mux.HandleFunc("/openapi/v1/image-to-3d/img-1", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{"status": "SUCCEEDED", "model_urls": map[string]any{"glb": srvURL + "/m.glb"}})
-	})
-	mux.HandleFunc("/m.glb", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("GLB")) })
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	srvURL = srv.URL
-
-	var ids []string
-	m := &Meshy{HTTPClient: srv.Client(), BaseURL: srv.URL}
-	_, err := m.Generate(context.Background(), &GenerateRequest{
-		APIKey: "k", InputImage: []byte("x"), InputMIME: "image/png",
-		OnSubmit: func(id string) { ids = append(ids, id) },
-	})
-	if err != nil {
-		t.Fatalf("Generate: %v", err)
-	}
-	if !reflect.DeepEqual(ids, []string{"img-1"}) {
-		t.Errorf("image ids = %v, want [img-1]", ids)
-	}
-
-	ids = nil
-	meshyTextPayloads(t, &GenerateRequest{OnSubmit: func(id string) { ids = append(ids, id) }})
-	if !reflect.DeepEqual(ids, []string{"prev-1", "ref-1"}) {
-		t.Errorf("text ids = %v, want [prev-1 ref-1]", ids)
+	for name, req := range map[string]*GenerateRequest{
+		"image": {InputImage: []byte("x"), InputMIME: "image/png"},
+		"text":  {Prompt: "a crate"},
+	} {
+		s := newMeshyStub(t, name+"-1")
+		var ids []string
+		req.APIKey = "k"
+		req.OnSubmit = func(id string) { ids = append(ids, id) }
+		if _, err := s.meshy().Generate(context.Background(), req); err != nil {
+			t.Fatalf("%s Generate: %v", name, err)
+		}
+		if want := []string{name + "-1"}; !reflect.DeepEqual(ids, want) {
+			t.Errorf("%s ids = %v, want %v", name, ids, want)
+		}
 	}
 }
 
 func TestMeshy75IsAStandardModel(t *testing.T) {
-	got, err := meshySubmitPayload(t, &GenerateRequest{Model: "meshy-7.5", FaceCount: 25000, FaceCountSet: true})
-	if err != nil {
-		t.Fatalf("Submit: %v", err)
+	for kind, got := range meshyPayloads(t, GenerateRequest{Model: "meshy-7.5", FaceCount: 25000, FaceCountSet: true}) {
+		if got["ai_model"] != "meshy-7.5" {
+			t.Errorf("%s ai_model = %v, want meshy-7.5", kind, got["ai_model"])
+		}
+		if v, ok := got["model_type"]; ok {
+			t.Errorf("%s model_type = %v, want it left out", kind, v)
+		}
+		if got["should_remesh"] != true || got["target_polycount"] != float64(25000) {
+			t.Errorf("%s should_remesh = %v, target_polycount = %v, want true, 25000",
+				kind, got["should_remesh"], got["target_polycount"])
+		}
 	}
-	if got["ai_model"] != "meshy-7.5" {
-		t.Errorf("ai_model = %v, want meshy-7.5", got["ai_model"])
-	}
-	if v, ok := got["model_type"]; ok {
-		t.Errorf("model_type = %v, want it left out for a standard model", v)
-	}
-	if got["should_remesh"] != true || got["target_polycount"] != float64(25000) {
-		t.Errorf("should_remesh = %v, target_polycount = %v, want true, 25000",
-			got["should_remesh"], got["target_polycount"])
-	}
+}
 
-	_, refine := meshyTextPayloads(t, &GenerateRequest{Model: "meshy-7.5"})
-	if refine["ai_model"] != "meshy-7.5" {
-		t.Errorf("refine ai_model = %v, want meshy-7.5", refine["ai_model"])
+// meshyV2Params lists the create parameters that Meshy's v2 OpenAPI spec
+// defines, less the deprecated Text to 3D ones. v2 returns 400
+// parameter_unknown for any other key.
+var meshyV2Params = map[string][]string{
+	"image": {"add_low_poly", "ai_model", "auto_polycount", "auto_size", "decimation_mode", "enable_pbr",
+		"geometry_resolution", "image_enhancement", "image_url", "input_task_id", "low_poly_detail",
+		"low_poly_target_formats", "moderation", "multi_view_thumbnails", "origin_at", "pose_mode",
+		"remove_lighting", "save_pre_remeshed_model", "should_remesh", "should_texture", "target_formats",
+		"target_polycount", "texture_image_url", "texture_model", "texture_prompt", "texture_resolution",
+		"thumbnail_resolution", "topology"},
+	"text": {"add_low_poly", "ai_model", "alpha_thumbnail", "auto_size", "decimation_mode", "enable_pbr",
+		"geometry_resolution", "low_poly_detail", "low_poly_target_formats", "moderation", "origin_at",
+		"pose_mode", "prompt", "remove_lighting", "should_remesh", "should_texture", "target_formats",
+		"target_polycount", "texture_image_url", "texture_model", "texture_prompt", "texture_resolution",
+		"thumbnail_resolution", "topology"},
+	"rig":     {"animation_type", "height_meters", "include_fingers", "input_task_id", "model_url", "skeleton_template"},
+	"animate": {"action_id", "action_ids", "motion_task_id", "post_process", "rig_task_id"},
+}
+
+func checkMeshyV2Params(t *testing.T, endpoint string, body map[string]any) {
+	t.Helper()
+	known := map[string]bool{}
+	for _, name := range meshyV2Params[endpoint] {
+		known[name] = true
+	}
+	for key := range body {
+		if !known[key] {
+			t.Errorf("%s sends %q, which Meshy API v2 does not define", endpoint, key)
+		}
+	}
+}
+
+func TestMeshySendsOnlyV2Params(t *testing.T) {
+	for _, req := range []GenerateRequest{
+		{},
+		{FaceCount: 25000, FaceCountSet: true, Topology: "quad", Pose: "t-pose", PBR: true},
+		{Model: "meshy-6-lite", FaceCount: 50000},
+		{Model: "meshy-t2.5", FaceCount: 25000, FaceCountSet: true, Topology: "triangle", Pose: "a-pose"},
+	} {
+		for kind, body := range meshyPayloads(t, req) {
+			checkMeshyV2Params(t, kind, body)
+		}
 	}
 }
