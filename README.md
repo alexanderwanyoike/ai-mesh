@@ -163,6 +163,7 @@ working on 2027-03-15, and ai-mesh does not use them.
 | `meshy-6-lite` | Meshy 6 Lite; remeshes by default |
 | `meshy-t2` | Smart Topology, 100 to 15000 faces (Meshy default 4000) |
 | `meshy-t2.5` | Smart Topology, 100 to 30000 faces (Meshy default 15000) |
+| `meshy-smart-topology-latest` | Meshy's newest Smart Topology model. Meshy moves it to each new one. It is Meshy T2.5 as of 2026-12 |
 
 `meshy-5` is retired; Meshy rejects it with a 400.
 
@@ -171,7 +172,7 @@ Use a pinned model such as `meshy-7.5` to get the same results over time.
 
 #### Smart Topology
 
-`-m meshy-t2` and `-m meshy-t2.5` build the mesh directly at the face count you
+`-m meshy-t2`, `-m meshy-t2.5` and `-m meshy-smart-topology-latest` build the mesh directly at the face count you
 ask for instead of generating a dense mesh and remeshing it, which Meshy
 recommends for game assets. Meshy picks Smart Topology from the model name, and
 ai-mesh leaves out the options Smart Topology rejects (remeshing, quad topology,
