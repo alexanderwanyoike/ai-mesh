@@ -55,7 +55,7 @@ func (m *Meshy) Rig(ctx context.Context, req *RigRequest) (*RigResponse, error) 
 		payload["height_meters"] = req.HeightMeters
 	}
 
-	id, err := m.createV2Task(ctx, req.APIKey, "/openapi/v2/rigging", payload)
+	id, err := m.createTask(ctx, req.APIKey, "/openapi/v2/rigging", payload)
 	if err != nil {
 		return nil, fmt.Errorf("creating rigging task: %w", err)
 	}
@@ -63,7 +63,7 @@ func (m *Meshy) Rig(ctx context.Context, req *RigRequest) (*RigResponse, error) 
 		req.OnSubmit(id)
 	}
 	var task meshyRigOutput
-	if err := m.awaitV2Task(ctx, req.APIKey, id, &task); err != nil {
+	if err := m.awaitTask(ctx, req.APIKey, id, &task); err != nil {
 		return nil, err
 	}
 
@@ -125,7 +125,7 @@ func (m *Meshy) Animate(ctx context.Context, req *AnimateRequest) (*GenerateResp
 		payload["action_ids"] = req.ActionIDs
 	}
 
-	id, err := m.createV2Task(ctx, req.APIKey, "/openapi/v2/animations", payload)
+	id, err := m.createTask(ctx, req.APIKey, "/openapi/v2/animations", payload)
 	if err != nil {
 		return nil, fmt.Errorf("creating animation task: %w", err)
 	}
@@ -133,7 +133,7 @@ func (m *Meshy) Animate(ctx context.Context, req *AnimateRequest) (*GenerateResp
 		req.OnSubmit(id)
 	}
 	var task meshyAnimationOutput
-	if err := m.awaitV2Task(ctx, req.APIKey, id, &task); err != nil {
+	if err := m.awaitTask(ctx, req.APIKey, id, &task); err != nil {
 		return nil, err
 	}
 

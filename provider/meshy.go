@@ -45,20 +45,14 @@ func (m *Meshy) baseURL() string {
 	return "https://api.meshy.ai"
 }
 
-// meshyTaskStatus is the part of the task object that every Meshy task kind
-// (model, rigging, animation) shares.
-type meshyTaskStatus struct {
+// meshyTask is the API v2 task object. Every create returns it and the tasks
+// route reads it for every task type; only output depends on the type.
+type meshyTask struct {
+	ID        string `json:"id"`
 	Status    string `json:"status"`
 	TaskError struct {
 		Message string `json:"message"`
 	} `json:"task_error"`
-}
-
-// meshyTask is the API v2 task object. Every create returns it and the tasks
-// route reads it for every task type.
-type meshyTask struct {
-	ID string `json:"id"`
-	meshyTaskStatus
 	Output json.RawMessage `json:"output"`
 }
 
@@ -96,7 +90,7 @@ func (m *Meshy) Submit(ctx context.Context, req *GenerateRequest) (string, error
 		payload["prompt"] = req.Prompt
 	}
 
-	id, err := m.createV2Task(ctx, req.APIKey, "/openapi/v2/"+kind, payload)
+	id, err := m.createTask(ctx, req.APIKey, "/openapi/v2/"+kind, payload)
 	if err != nil {
 		return "", fmt.Errorf("creating %s task: %w", kind, err)
 	}
@@ -120,7 +114,7 @@ func (m *Meshy) Fetch(ctx context.Context, apiKey, model, taskID string) (*Gener
 		return nil, fmt.Errorf("no API key provided for meshy")
 	}
 	var output meshyModelOutput
-	if err := m.awaitV2Task(ctx, apiKey, taskID, &output); err != nil {
+	if err := m.awaitTask(ctx, apiKey, taskID, &output); err != nil {
 		return nil, err
 	}
 	glb := output.ModelURLs.GLB
@@ -187,8 +181,8 @@ func meshyGeometry(payload map[string]any, aiModel string, req *GenerateRequest)
 	return nil
 }
 
-// createV2Task posts an API v2 create and returns the new task's id.
-func (m *Meshy) createV2Task(ctx context.Context, apiKey, path string, payload any) (string, error) {
+// createTask posts an API v2 create and returns the new task's id.
+func (m *Meshy) createTask(ctx context.Context, apiKey, path string, payload any) (string, error) {
 	var created meshyTask
 	if err := postJSON(ctx, m.httpClient(), m.baseURL()+path, m.headers(apiKey), payload, &created); err != nil {
 		return "", err
@@ -199,9 +193,9 @@ func (m *Meshy) createV2Task(ctx context.Context, apiKey, path string, payload a
 	return created.ID, nil
 }
 
-// awaitV2Task polls a task on the API v2 tasks route until it SUCCEEDED and
+// awaitTask polls a task on the API v2 tasks route until it SUCCEEDED and
 // decodes its output into out.
-func (m *Meshy) awaitV2Task(ctx context.Context, apiKey, taskID string, out any) error {
+func (m *Meshy) awaitTask(ctx context.Context, apiKey, taskID string, out any) error {
 	taskURL := m.baseURL() + "/openapi/v2/tasks/" + taskID
 	return poll(ctx, func() (bool, error) {
 		var task meshyTask
