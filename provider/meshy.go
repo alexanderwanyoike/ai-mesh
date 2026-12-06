@@ -28,7 +28,7 @@ func (m *Meshy) APIKeyEnv() string    { return "MESHY_API_KEY" }
 func (m *Meshy) APIKeyURL() string    { return "https://www.meshy.ai/api" }
 
 func (m *Meshy) Models() []string {
-	return []string{"latest", "meshy-7.1", "meshy-6", "meshy-6-lite", "meshy-t2", "meshy-t2.5"}
+	return []string{"latest", "meshy-7.5", "meshy-7.1", "meshy-6", "meshy-6-lite", "meshy-t2", "meshy-t2.5"}
 }
 
 func (m *Meshy) httpClient() *http.Client {
