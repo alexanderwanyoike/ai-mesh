@@ -255,9 +255,7 @@ func TestMeshyDefaultsToLatest(t *testing.T) {
 	}
 }
 
-// Meshy's v2 migration table gives the texture model that v1 used for each
-// ai_model, so these keep the v1 textures.
-func TestMeshyTextureModelKeepsV1Textures(t *testing.T) {
+func TestMeshyTextureModelFollowsMigrationTable(t *testing.T) {
 	for aiModel, want := range map[string]string{
 		"latest":       "meshy-7",
 		"meshy-7.5":    "meshy-7",

@@ -205,13 +205,16 @@ Remeshing accepts 100 to 300000 faces. `meshy-6-lite` remeshes even without
 #### Textures
 
 Meshy API v2 paints the mesh with a separate texture model. ai-mesh picks the
-texture model that Meshy's migration guide gives for each model, so the textures
-stay the same as on API v1:
+texture model that Meshy's migration guide gives for each model:
 
 | Model (`-m`) | Texture model |
 |--------------|---------------|
-| `meshy-6-lite` | `meshy-6-lite` (2K, lowest cost) |
+| `meshy-6-lite` | `meshy-6-lite` (2K) |
 | every other model | `meshy-7` (PBR maps, works with every model) |
+
+The textures stay the same as on API v1, except for `meshy-6`. v2 has no Meshy 6
+texture model, so `meshy-6` uses `meshy-7`, the closest match. The texture model
+does not change the price.
 
 Both texture models make PBR maps, so `--pbr` works with every Meshy model.
 

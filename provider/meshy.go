@@ -129,7 +129,8 @@ func (m *Meshy) Fetch(ctx context.Context, apiKey, model, taskID string) (*Gener
 }
 
 // meshyTextureModel picks the texture model that Meshy's v2 migration table
-// gives for what v1 used with aiModel, so the textures stay the same.
+// gives for what v1 used with aiModel. The textures stay the same, except for
+// meshy-6: v2 has no Meshy 6 texture model, and meshy-7 is the closest match.
 func meshyTextureModel(aiModel string) string {
 	if aiModel == "meshy-6-lite" {
 		return "meshy-6-lite"
