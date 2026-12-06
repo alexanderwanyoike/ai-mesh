@@ -307,7 +307,7 @@ func testMeshySmartTopology(t *testing.T, model string) {
 		if got["target_polycount"] != float64(25000) {
 			t.Errorf("%s target_polycount = %v, want 25000", kind, got["target_polycount"])
 		}
-		// v2 picks Smart Topology from ai_model alone and rejects model_type.
+		// v2 picks Smart Topology from ai_model alone, so model_type is not sent.
 		for _, rejected := range []string{"model_type", "should_remesh", "topology", "image_enhancement", "remove_lighting"} {
 			if v, ok := got[rejected]; ok {
 				t.Errorf("%s %s %s = %v, want it left out for smart topology", kind, model, rejected, v)
