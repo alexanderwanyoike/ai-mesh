@@ -17,14 +17,16 @@ const (
 )
 
 // meshyStub is a Meshy API v2 server. Each create route answers with a task
-// object whose id is taskID, and the tasks route serves that task as finished.
-// Any other path, such as a v1 route, gets 404.
+// object whose id is taskID. The tasks route serves the statuses in waiting
+// first, then the finished task. Any other path, such as a v1 route, gets 404.
 type meshyStub struct {
-	srv    *httptest.Server
-	taskID string
-	task   map[string]any            // the finished task the tasks route serves
-	bodies map[string]map[string]any // create bodies by path
-	auth   string
+	srv     *httptest.Server
+	taskID  string
+	waiting []string                  // statuses to serve before the finished task
+	reads   int                       // reads on the tasks route
+	task    map[string]any            // the finished task the tasks route serves
+	bodies  map[string]map[string]any // create bodies by path
+	auth    string
 }
 
 func newMeshyStub(t *testing.T, taskID string) *meshyStub {
@@ -48,6 +50,13 @@ func newMeshyStub(t *testing.T, taskID string) *meshyStub {
 	mux.HandleFunc(meshyImagePath, create)
 	mux.HandleFunc(meshyTextPath, create)
 	mux.HandleFunc("/openapi/v2/tasks/"+taskID, func(w http.ResponseWriter, r *http.Request) {
+		s.reads++
+		if len(s.waiting) > 0 {
+			status := s.waiting[0]
+			s.waiting = s.waiting[1:]
+			writeJSON(w, map[string]any{"id": s.taskID, "status": status, "task_error": nil, "output": nil})
+			return
+		}
 		writeJSON(w, s.task)
 	})
 	mux.HandleFunc("/m.glb", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("MESHY_GLB")) })
@@ -176,6 +185,30 @@ func TestMeshyTaskFailed(t *testing.T) {
 	_, err := s.meshy().Generate(context.Background(), &GenerateRequest{APIKey: "test-key", InputImage: []byte("x"), InputMIME: "image/png"})
 	if err == nil || !strings.Contains(err.Error(), "bad image") {
 		t.Errorf("expected failed-task error, got %v", err)
+	}
+}
+
+func TestMeshyWaitsForTheTask(t *testing.T) {
+	s := newMeshyStub(t, "img-1")
+	s.waiting = []string{"PENDING", "IN_PROGRESS"}
+	resp, err := s.meshy().Generate(context.Background(), &GenerateRequest{APIKey: "k", InputImage: []byte("x"), InputMIME: "image/png"})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	if string(resp.ModelData) != "MESHY_GLB" {
+		t.Errorf("ModelData = %q, want MESHY_GLB", resp.ModelData)
+	}
+	if s.reads != 3 {
+		t.Errorf("task reads = %d, want 3", s.reads)
+	}
+}
+
+func TestMeshyTaskCanceled(t *testing.T) {
+	s := newMeshyStub(t, "img-1")
+	s.task = map[string]any{"id": "img-1", "status": "CANCELED", "task_error": nil, "output": nil}
+	_, err := s.meshy().Fetch(context.Background(), "k", "", "img-1")
+	if err == nil || !strings.Contains(err.Error(), "CANCELED") {
+		t.Errorf("expected canceled-task error, got %v", err)
 	}
 }
 
