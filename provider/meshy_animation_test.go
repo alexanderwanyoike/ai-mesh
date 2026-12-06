@@ -97,7 +97,7 @@ func TestMeshyRigUploadsGLB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Rig: %v", err)
 	}
-	if u, _ := (*payload)["model_url"].(string); !strings.HasPrefix(u, "data:application/octet-stream;base64,") {
+	if u, _ := (*payload)["model_url"].(string); !strings.HasPrefix(u, "data:model/gltf-binary;base64,") {
 		t.Errorf("model_url = %q, want a GLB data URI", u)
 	}
 	for _, unset := range []string{"input_task_id", "height_meters"} {
