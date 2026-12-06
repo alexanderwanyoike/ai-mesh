@@ -13,7 +13,7 @@ const meshyDefaultModel = "latest"
 
 // meshySmartTopology holds the models that build the mesh at the requested face
 // count rather than remeshing a dense one.
-var meshySmartTopology = map[string]bool{"meshy-t2": true, "meshy-t2.5": true}
+var meshySmartTopology = map[string]bool{"meshy-t2": true, "meshy-t2.5": true, "meshy-smart-topology-latest": true}
 
 // Meshy implements Provider using Meshy API v2. Image-to-3d and text-to-3d
 // each make a textured model in one task.
@@ -28,7 +28,7 @@ func (m *Meshy) APIKeyEnv() string    { return "MESHY_API_KEY" }
 func (m *Meshy) APIKeyURL() string    { return "https://www.meshy.ai/api" }
 
 func (m *Meshy) Models() []string {
-	return []string{"latest", "meshy-7.5", "meshy-7.1", "meshy-6", "meshy-6-lite", "meshy-t2", "meshy-t2.5"}
+	return []string{"latest", "meshy-7.5", "meshy-7.1", "meshy-6", "meshy-6-lite", "meshy-t2", "meshy-t2.5", "meshy-smart-topology-latest"}
 }
 
 func (m *Meshy) httpClient() *http.Client {
