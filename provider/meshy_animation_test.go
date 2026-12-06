@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// meshyRigServer serves a rigging create, a finished rigging task whose
-// basic_animations is the given value, and the GLB downloads it points at.
+// meshyRigServer serves an API v2 rigging create, the finished rigging task
+// whose basic_animations is the given value, and the GLB downloads it points at.
 func meshyRigServer(t *testing.T, basicAnimations func(srvURL string) any) (srv *httptest.Server, payload *map[string]any) {
 	t.Helper()
 	pollInterval = time.Millisecond
@@ -20,17 +20,20 @@ func meshyRigServer(t *testing.T, basicAnimations func(srvURL string) any) (srv 
 	var got map[string]any
 	var srvURL string
 	mux := http.NewServeMux()
-	mux.HandleFunc("/openapi/v1/rigging", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/openapi/v2/rigging", func(w http.ResponseWriter, r *http.Request) {
 		if auth := r.Header.Get("Authorization"); auth != "Bearer k" {
 			t.Errorf("Authorization = %q, want Bearer k", auth)
 		}
 		_ = json.NewDecoder(r.Body).Decode(&got)
-		writeJSON(w, map[string]any{"result": "rig-1"})
+		w.WriteHeader(http.StatusAccepted)
+		writeJSON(w, map[string]any{"id": "rig-1", "type": "rig", "status": "PENDING", "output": nil})
 	})
-	mux.HandleFunc("/openapi/v1/rigging/rig-1", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/openapi/v2/tasks/rig-1", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{
+			"id":     "rig-1",
+			"type":   "rig",
 			"status": "SUCCEEDED",
-			"result": map[string]any{
+			"output": map[string]any{
 				"rigged_character_glb_url": srvURL + "/rigged.glb",
 				"basic_animations":         basicAnimations(srvURL),
 			},
@@ -74,6 +77,10 @@ func TestMeshyRigTask(t *testing.T) {
 	if (*payload)["height_meters"] != 2.3 {
 		t.Errorf("height_meters = %v, want 2.3", (*payload)["height_meters"])
 	}
+	// v2 defaults to the mixamo skeleton; meshyrig keeps the v1 bone names.
+	if (*payload)["skeleton_template"] != "meshyrig" {
+		t.Errorf("skeleton_template = %v, want meshyrig", (*payload)["skeleton_template"])
+	}
 	if string(resp.ModelData) != "RIGGED" || string(resp.Walking) != "WALK" || string(resp.Running) != "RUN" {
 		t.Errorf("rigged, walking, running = %q, %q, %q", resp.ModelData, resp.Walking, resp.Running)
 	}
@@ -105,7 +112,10 @@ func TestMeshyRigUploadsGLB(t *testing.T) {
 }
 
 func TestMeshyRigWithoutBasicAnimations(t *testing.T) {
-	srv, _ := meshyRigServer(t, func(string) any { return nil })
+	// v2 sends null for a clip it didn't make.
+	srv, _ := meshyRigServer(t, func(string) any {
+		return map[string]any{"walking_glb_url": nil, "running_glb_url": nil}
+	})
 	defer srv.Close()
 
 	m := &Meshy{HTTPClient: srv.Client(), BaseURL: srv.URL}
@@ -133,8 +143,8 @@ func TestMeshyRigNeedsOneInput(t *testing.T) {
 	}
 }
 
-// meshyAnimateServer serves an animation create, a finished animation task and
-// its GLB download.
+// meshyAnimateServer serves an API v2 animation create, the finished animation
+// task and its GLB download.
 func meshyAnimateServer(t *testing.T) (srv *httptest.Server, payload *map[string]any) {
 	t.Helper()
 	pollInterval = time.Millisecond
@@ -142,14 +152,17 @@ func meshyAnimateServer(t *testing.T) (srv *httptest.Server, payload *map[string
 	var got map[string]any
 	var srvURL string
 	mux := http.NewServeMux()
-	mux.HandleFunc("/openapi/v1/animations", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/openapi/v2/animations", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&got)
-		writeJSON(w, map[string]any{"result": "anim-1"})
+		w.WriteHeader(http.StatusAccepted)
+		writeJSON(w, map[string]any{"id": "anim-1", "type": "animate", "status": "PENDING", "output": nil})
 	})
-	mux.HandleFunc("/openapi/v1/animations/anim-1", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/openapi/v2/tasks/anim-1", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{
+			"id":     "anim-1",
+			"type":   "animate",
 			"status": "SUCCEEDED",
-			"result": map[string]any{"animation_glb_url": srvURL + "/anim.glb"},
+			"output": map[string]any{"animation_glb_url": srvURL + "/anim.glb"},
 		})
 	})
 	mux.HandleFunc("/anim.glb", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ANIM")) })
@@ -224,7 +237,7 @@ func TestMeshyAnimateValidates(t *testing.T) {
 func TestMeshyActions(t *testing.T) {
 	var gotQuery, gotAuth string
 	mux := http.NewServeMux()
-	mux.HandleFunc("/openapi/v1/animations/library", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/openapi/v2/animations/library", func(w http.ResponseWriter, r *http.Request) {
 		gotQuery, gotAuth = r.URL.RawQuery, r.Header.Get("Authorization")
 		writeJSON(w, []map[string]any{
 			{"action_id": 0, "name": "Idle", "key": "Idle", "category": "DailyActions", "sub_category": "Idle", "preview_url": "https://example.com/0.gif"},
