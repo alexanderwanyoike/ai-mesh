@@ -45,10 +45,6 @@ func (m *Meshy) baseURL() string {
 	return "https://api.meshy.ai"
 }
 
-type meshyCreateResponse struct {
-	Result string `json:"result"`
-}
-
 // meshyTaskStatus is the part of the task object that every Meshy task kind
 // (model, rigging, animation) shares.
 type meshyTaskStatus struct {
@@ -189,34 +185,6 @@ func meshyGeometry(payload map[string]any, aiModel string, req *GenerateRequest)
 		payload["topology"] = req.Topology
 	}
 	return nil
-}
-
-// awaitTask polls any Meshy task URL until it SUCCEEDED and decodes the
-// finished task into out.
-func (m *Meshy) awaitTask(ctx context.Context, headers map[string]string, taskURL string, out any) error {
-	return poll(ctx, func() (bool, error) {
-		var raw json.RawMessage
-		if err := getJSON(ctx, m.httpClient(), taskURL, headers, &raw); err != nil {
-			return false, fmt.Errorf("polling task: %w", err)
-		}
-		var task meshyTaskStatus
-		if err := json.Unmarshal(raw, &task); err != nil {
-			return false, fmt.Errorf("decoding task: %w", err)
-		}
-		switch task.Status {
-		case "SUCCEEDED":
-			if err := json.Unmarshal(raw, out); err != nil {
-				return false, fmt.Errorf("decoding task: %w", err)
-			}
-			return true, nil
-		case "PENDING", "IN_PROGRESS":
-			return false, nil
-		case "FAILED", "CANCELED":
-			return false, fmt.Errorf("meshy task %s: %s", task.Status, task.TaskError.Message)
-		default:
-			return false, nil
-		}
-	})
 }
 
 // createV2Task posts an API v2 create and returns the new task's id.
