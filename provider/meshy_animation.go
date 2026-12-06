@@ -48,8 +48,7 @@ func (m *Meshy) Rig(ctx context.Context, req *RigRequest) (*RigResponse, error) 
 	if req.TaskID != "" {
 		payload["input_task_id"] = req.TaskID
 	} else {
-		// Meshy's model uploads take application/octet-stream data URIs.
-		payload["model_url"] = dataURI(req.Model, "application/octet-stream")
+		payload["model_url"] = dataURI(req.Model, "model/gltf-binary")
 	}
 	if req.HeightMeters > 0 {
 		payload["height_meters"] = req.HeightMeters
