@@ -30,8 +30,9 @@ func TestRigOptionsAndCheck(t *testing.T) {
 	if err := json.Unmarshal(raw, &fixtures); err != nil {
 		t.Fatal(err)
 	}
-	respond := func(w http.ResponseWriter, name string) {
+	respond := func(w http.ResponseWriter, status int, name string) {
 		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
 		w.Write(bytes.ReplaceAll(fixtures[name], []byte("http://fixture.invalid"), []byte(serverURL)))
 	}
 	create := func(name string) http.HandlerFunc {
@@ -41,27 +42,26 @@ func TestRigOptionsAndCheck(t *testing.T) {
 				t.Errorf("decode %s request: %v", name, err)
 			}
 			submitted = append(submitted, payload)
-			w.WriteHeader(http.StatusAccepted)
-			respond(w, name)
+			respond(w, http.StatusAccepted, name)
 		}
 	}
 	mux.HandleFunc("POST /openapi/v2/rigging", create("rig_create"))
 	mux.HandleFunc("GET /openapi/v2/tasks/rig-v2", func(w http.ResponseWriter, r *http.Request) {
-		respond(w, "rig_done")
+		respond(w, http.StatusOK, "rig_done")
 	})
 	mux.HandleFunc("GET /rigged.glb", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("RIGGED"))
 	})
 	mux.HandleFunc("POST /openapi/v2/animations", create("animate_create"))
 	mux.HandleFunc("GET /openapi/v2/tasks/anim-v2", func(w http.ResponseWriter, r *http.Request) {
-		respond(w, "animate_done")
+		respond(w, http.StatusOK, "animate_done")
 	})
 	mux.HandleFunc("GET /animated.glb", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("ANIMATED"))
 	})
 	mux.HandleFunc("POST /openapi/v2/rigging/check", create("check_create"))
 	mux.HandleFunc("GET /openapi/v2/tasks/check-v2", func(w http.ResponseWriter, r *http.Request) {
-		respond(w, "check_done")
+		respond(w, http.StatusOK, "check_done")
 	})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.Header.Get("Authorization") != "Bearer test-key" {
