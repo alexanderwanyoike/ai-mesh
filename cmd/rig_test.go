@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/alexanderwanyoike/ai-mesh/provider"
@@ -20,53 +21,47 @@ func TestRigOptionsAndCheck(t *testing.T) {
 	var submitted []map[string]any
 	mux := http.NewServeMux()
 	var serverURL string
-	mux.HandleFunc("POST /openapi/v2/rigging", func(w http.ResponseWriter, r *http.Request) {
-		var payload map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			t.Errorf("decode rig request: %v", err)
+	raw, err := os.ReadFile("testdata/meshy-v2-rig-flow.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Task objects follow the documented v2 API examples, with local file URLs.
+	var fixtures map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fixtures); err != nil {
+		t.Fatal(err)
+	}
+	respond := func(w http.ResponseWriter, name string) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(bytes.ReplaceAll(fixtures[name], []byte("http://fixture.invalid"), []byte(serverURL)))
+	}
+	create := func(name string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			var payload map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Errorf("decode %s request: %v", name, err)
+			}
+			submitted = append(submitted, payload)
+			w.WriteHeader(http.StatusAccepted)
+			respond(w, name)
 		}
-		submitted = append(submitted, payload)
-		w.WriteHeader(http.StatusAccepted)
-		json.NewEncoder(w).Encode(map[string]any{"id": "rig-v2", "status": "PENDING", "output": nil})
-	})
+	}
+	mux.HandleFunc("POST /openapi/v2/rigging", create("rig_create"))
 	mux.HandleFunc("GET /openapi/v2/tasks/rig-v2", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"status": "SUCCEEDED", "output": map[string]any{"rigged_character_glb_url": serverURL + "/rigged.glb"}})
+		respond(w, "rig_done")
 	})
 	mux.HandleFunc("GET /rigged.glb", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("RIGGED"))
 	})
-	mux.HandleFunc("POST /openapi/v2/animations", func(w http.ResponseWriter, r *http.Request) {
-		var payload map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			t.Errorf("decode animation request: %v", err)
-		}
-		submitted = append(submitted, payload)
-		w.WriteHeader(http.StatusAccepted)
-		json.NewEncoder(w).Encode(map[string]any{"id": "anim-v2", "status": "PENDING", "output": nil})
-	})
+	mux.HandleFunc("POST /openapi/v2/animations", create("animate_create"))
 	mux.HandleFunc("GET /openapi/v2/tasks/anim-v2", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"status": "SUCCEEDED", "output": map[string]any{"animation_glb_url": serverURL + "/animated.glb"}})
+		respond(w, "animate_done")
 	})
 	mux.HandleFunc("GET /animated.glb", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("ANIMATED"))
 	})
-	mux.HandleFunc("POST /openapi/v2/rigging/check", func(w http.ResponseWriter, r *http.Request) {
-		var payload map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			t.Errorf("decode rig check request: %v", err)
-		}
-		submitted = append(submitted, payload)
-		w.WriteHeader(http.StatusAccepted)
-		json.NewEncoder(w).Encode(map[string]any{"id": "check-v2", "status": "PENDING", "output": nil})
-	})
+	mux.HandleFunc("POST /openapi/v2/rigging/check", create("check_create"))
 	mux.HandleFunc("GET /openapi/v2/tasks/check-v2", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{
-			"status": "SUCCEEDED",
-			"output": map[string]any{
-				"riggable": false, "animatable": false, "animation_type": "biped",
-				"reasons": []map[string]string{{"code": "limbs_not_separated", "message": "Separate the limbs."}},
-			},
-		})
+		respond(w, "check_done")
 	})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.Header.Get("Authorization") != "Bearer test-key" {
@@ -80,10 +75,12 @@ func TestRigOptionsAndCheck(t *testing.T) {
 	original := provider.Get("meshy")
 	provider.Register(&provider.Meshy{BaseURL: server.URL, HTTPClient: server.Client()})
 	t.Cleanup(func() { provider.Register(original) })
-	var out bytes.Buffer
+	var out, progress bytes.Buffer
 	rootCmd.SetOut(&out)
+	rootCmd.SetErr(&progress)
 	t.Cleanup(func() {
 		rootCmd.SetOut(os.Stdout)
+		rootCmd.SetErr(os.Stderr)
 		rootCmd.SetArgs(nil)
 		apiKey = ""
 		rigSkeleton = "mixamo"
@@ -102,6 +99,12 @@ func TestRigOptionsAndCheck(t *testing.T) {
 	}
 	if want := map[string]any{"input_task_id": "model-1", "height_meters": 1.7, "skeleton_template": "ue5_mannequin", "include_fingers": true}; len(submitted) != 1 || !reflect.DeepEqual(submitted[0], want) {
 		t.Fatalf("rig request: %v, want %v", submitted, want)
+	}
+	const prefix = "Submitted meshy rig job "
+	_, hint, found := strings.Cut(progress.String(), prefix)
+	rigID, _, _ := strings.Cut(hint, ".")
+	if !found || rigID != "rig-v2" {
+		t.Fatalf("missing rig task id in progress output: %q", progress.String())
 	}
 	out.Reset()
 	rootCmd.SetArgs([]string{"rig", "check", "model-1", "--api-key", "test-key"})
@@ -128,7 +131,7 @@ func TestRigOptionsAndCheck(t *testing.T) {
 	}
 
 	animated := filepath.Join(t.TempDir(), "animated.glb")
-	rootCmd.SetArgs([]string{"animate", "rig-v2", "--action", "14", "--api-key", "test-key", "-o", animated})
+	rootCmd.SetArgs([]string{"animate", rigID, "--action", "14", "--api-key", "test-key", "-o", animated})
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatalf("animate: %v", err)
 	}
