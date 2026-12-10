@@ -4,17 +4,29 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
+	"strings"
 )
+
+const DefaultSkeletonTemplate = "mixamo"
+
+var skeletonTemplates = []string{
+	"meshyrig", DefaultSkeletonTemplate, "ue5_mannequin", "max_biped",
+	"unity_humanoid", "maya_human_ik", "blender_rigify_basic_human",
+	"cc5_hd_neutral_base", "daz_genesis9",
+}
 
 // RigRequest asks Meshy to auto-rig a humanoid character. Set exactly one of
 // TaskID and Model.
 type RigRequest struct {
-	APIKey          string
-	TaskID          string             // a finished Meshy model task
-	Model           []byte             // a GLB to upload instead, facing +Z
-	HeightMeters    float64            // character height; 0 keeps the model's own size
-	BasicAnimations bool               // also download the walking and running clips
-	OnSubmit        func(jobID string) // receives the rig task id once it exists
+	APIKey           string
+	TaskID           string // a finished Meshy model task
+	Model            []byte // a GLB to upload instead, facing +Z
+	SkeletonTemplate string
+	IncludeFingers   bool
+	HeightMeters     float64            // character height; 0 keeps the model's own size
+	BasicAnimations  bool               // also download the walking and running clips
+	OnSubmit         func(jobID string) // receives the rig task id once it exists
 }
 
 // RigResponse holds the rigged character and, when asked for and offered,
@@ -43,8 +55,17 @@ func (m *Meshy) Rig(ctx context.Context, req *RigRequest) (*RigResponse, error) 
 		return nil, fmt.Errorf("rig needs exactly one of a model task id or a GLB")
 	}
 
-	// v2 defaults to the mixamo skeleton; meshyrig keeps the v1 bone names.
-	payload := map[string]any{"skeleton_template": "meshyrig"}
+	skeleton := req.SkeletonTemplate
+	if skeleton == "" {
+		skeleton = DefaultSkeletonTemplate
+	}
+	if !slices.Contains(skeletonTemplates, skeleton) {
+		return nil, fmt.Errorf("unknown skeleton template %q (available: %s)", skeleton, strings.Join(skeletonTemplates, ", "))
+	}
+	payload := map[string]any{"skeleton_template": skeleton}
+	if req.IncludeFingers {
+		payload["include_fingers"] = true
+	}
 	if req.TaskID != "" {
 		payload["input_task_id"] = req.TaskID
 	} else {
