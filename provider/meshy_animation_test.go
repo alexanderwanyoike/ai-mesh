@@ -77,8 +77,8 @@ func TestMeshyRigTask(t *testing.T) {
 	if (*payload)["height_meters"] != 2.3 {
 		t.Errorf("height_meters = %v, want 2.3", (*payload)["height_meters"])
 	}
-	if (*payload)["skeleton_template"] != "meshyrig" {
-		t.Errorf("skeleton_template = %v, want meshyrig", (*payload)["skeleton_template"])
+	if (*payload)["skeleton_template"] != "mixamo" {
+		t.Errorf("skeleton_template = %v, want mixamo", (*payload)["skeleton_template"])
 	}
 	checkMeshyV2Params(t, "rig", *payload)
 	if string(resp.ModelData) != "RIGGED" || string(resp.Walking) != "WALK" || string(resp.Running) != "RUN" {

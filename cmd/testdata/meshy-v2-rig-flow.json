@@ -1,0 +1,139 @@
+{
+  "rig_create": {
+    "id": "rig-v2",
+    "type": "rig",
+    "status": "PENDING",
+    "progress": 0,
+    "created_at": 1790640079880,
+    "started_at": null,
+    "finished_at": null,
+    "expires_at": null,
+    "preceding_tasks": 1,
+    "consumed_credits": 5,
+    "task_error": null,
+    "input": {
+      "input_task_id": "model-1",
+      "height_meters": 1.7,
+      "skeleton_template": "ue5_mannequin",
+      "include_fingers": true
+    },
+    "output": null
+  },
+  "rig_done": {
+    "id": "rig-v2",
+    "type": "rig",
+    "status": "SUCCEEDED",
+    "progress": 100,
+    "created_at": 1790640079880,
+    "started_at": 1790640079889,
+    "finished_at": 1790640089520,
+    "expires_at": 1790899289520,
+    "preceding_tasks": 0,
+    "consumed_credits": 5,
+    "task_error": null,
+    "input": {
+      "input_task_id": "model-1",
+      "height_meters": 1.7,
+      "skeleton_template": "ue5_mannequin",
+      "include_fingers": true
+    },
+    "output": {
+      "rigged_character_glb_url": "http://fixture.invalid/rigged.glb",
+      "rigged_character_fbx_url": null,
+      "basic_animations": {
+        "walking_glb_url": null,
+        "walking_fbx_url": null,
+        "walking_armature_glb_url": null,
+        "running_glb_url": null,
+        "running_fbx_url": null,
+        "running_armature_glb_url": null
+      }
+    }
+  },
+  "check_create": {
+    "id": "check-v2",
+    "type": "rig-check",
+    "status": "PENDING",
+    "progress": 0,
+    "created_at": 1790640079880,
+    "started_at": null,
+    "finished_at": null,
+    "expires_at": null,
+    "preceding_tasks": 1,
+    "consumed_credits": 1,
+    "task_error": null,
+    "input": {
+      "input_task_id": "model-1"
+    },
+    "output": null
+  },
+  "check_done": {
+    "id": "check-v2",
+    "type": "rig-check",
+    "status": "SUCCEEDED",
+    "progress": 100,
+    "created_at": 1790640079880,
+    "started_at": 1790640079889,
+    "finished_at": 1790640089520,
+    "expires_at": 1790899289520,
+    "preceding_tasks": 0,
+    "consumed_credits": 1,
+    "task_error": null,
+    "input": {
+      "input_task_id": "model-1"
+    },
+    "output": {
+      "riggable": false,
+      "animation_type": "biped",
+      "animatable": false,
+      "reasons": [
+        {
+          "code": "limbs_not_separated",
+          "message": "Separate the limbs."
+        }
+      ]
+    }
+  },
+  "animate_create": {
+    "id": "anim-v2",
+    "type": "animate",
+    "status": "PENDING",
+    "progress": 0,
+    "created_at": 1790640079880,
+    "started_at": null,
+    "finished_at": null,
+    "expires_at": null,
+    "preceding_tasks": 1,
+    "consumed_credits": 3,
+    "task_error": null,
+    "input": {
+      "rig_task_id": "rig-v2",
+      "action_id": 14
+    },
+    "output": null
+  },
+  "animate_done": {
+    "id": "anim-v2",
+    "type": "animate",
+    "status": "SUCCEEDED",
+    "progress": 100,
+    "created_at": 1790640079880,
+    "started_at": 1790640079889,
+    "finished_at": 1790640089520,
+    "expires_at": 1790899289520,
+    "preceding_tasks": 0,
+    "consumed_credits": 3,
+    "task_error": null,
+    "input": {
+      "rig_task_id": "rig-v2",
+      "action_id": 14
+    },
+    "output": {
+      "animation_glb_url": "http://fixture.invalid/animated.glb",
+      "animation_fbx_url": null,
+      "processed_usdz_url": null,
+      "processed_armature_fbx_url": null,
+      "processed_animation_fps_fbx_url": null
+    }
+  }
+}

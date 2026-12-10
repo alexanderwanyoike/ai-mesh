@@ -233,28 +233,37 @@ feeds the rig step, whose id feeds the animate step.
 ```bash
 ai-mesh -p meshy -m meshy-t2.5 -i hero.png --faces 25000 --pose a-pose -o hero.glb
 # Submitted meshy job 0193...  (the model task id)
-ai-mesh rig 0193... --height 1.8 -o hero-rigged.glb
+ai-mesh rig check 0193...
+ai-mesh rig 0193... --height 1.8 --skeleton mixamo --fingers -o hero-rigged.glb
 # Submitted meshy rig job 0194...  (the rig task id)
 ai-mesh actions walk
 ai-mesh animate 0194... --action 14 --action 0 -o hero-anims.glb
 ```
 
+- `ai-mesh rig check <model task id>` checks whether Meshy can rig and animate
+  a model. It costs one credit and does not rig the model. It prints JSON with
+  `riggable`, `animatable`, `animation_type`, and `reasons`. Use a successful
+  Meshy model task id, not a local GLB. See the [rigging check API](https://docs.meshy.ai/api/v2/rigging-check).
 - `ai-mesh rig <model task id | file.glb>` rigs a textured humanoid (at most
   380,000 triangles, facing +Z) and saves the rigged GLB. A `.glb` path (up to
   100 MB) is uploaded instead of a task id. `--height` is the character height
-  in meters (default 1.7). `--height 0` keeps the model's own size. The rig uses
-  Meshy's `meshyrig` skeleton, which keeps the bone names of Meshy API v1. The
-  files are in meters. `--basic-animations` also saves Meshy's walking and
+  in meters (default 1.7). `--height 0` keeps the model's own size.
+  `--skeleton <template>` defaults to `mixamo`. Use `--skeleton meshyrig` to keep
+  the older Meshy bone names. The [rigging API](https://docs.meshy.ai/api/v2/rigging)
+  lists all supported skeleton templates. `--fingers` adds finger bones.
+  The files are in meters. `--basic-animations` also saves Meshy's walking and
   running clips as `<output>-walking.glb` and `<output>-running.glb` when
   Meshy provides them.
-- `ai-mesh animate <rig task id> --action <id>` applies one library action. Repeat
-  `--action` (up to 10) to get one GLB holding a clip per action.
+- `ai-mesh animate <rig task id> --action <id>` applies one library action to
+  the v2 rig task id. Repeat `--action` (up to 10) to get one GLB holding a clip
+  per action.
 - `ai-mesh actions [search] [--category X] [--sub-category Y]` lists the library
   as id, name, category and sub-category. Categories are `WalkAndRun`,
   `BodyMovements`, `DailyActions`, `Fighting` and `Dancing`. Listing is free.
 
-All three read the Meshy key like any Meshy run (`--api-key`, `MESHY_API_KEY`,
-or `ai-mesh config set meshy`); `rig` and `animate` also take `--timeout`.
+All four commands read the Meshy key (`--api-key`, `MESHY_API_KEY`,
+or `ai-mesh config set meshy`). The `rig`, `rig check` and `animate` commands
+also take `--timeout`.
 
 ## Composing
 

@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -17,6 +16,8 @@ import (
 var (
 	rigOutput          string
 	rigHeight          float64
+	rigSkeleton        string
+	rigFingers         bool
 	rigBasicAnimations bool
 )
 
@@ -27,20 +28,22 @@ var rigCmd = &cobra.Command{
 rigged GLB.
 
 Pass the task id a Meshy run printed ("Submitted meshy job <id>") or a local
-.glb file, which is uploaded. Meshy rigs textured humanoid bipeds only, at most
-380,000 triangles, facing +Z. The rig uses the meshyrig skeleton, which keeps
-the Meshy API v1 bone names. The rig task id is printed to stderr; hand it to
-'ai-mesh animate'.`,
+.glb file, which is uploaded. This command rigs textured humanoid bipeds of at most
+380,000 triangles, facing +Z. The default is the Mixamo skeleton.
+Use --skeleton meshyrig for the old bone names. Use --fingers for finger bones.
+The rig task id is printed to stderr; hand it to 'ai-mesh animate'.`,
 	Example: `  ai-mesh rig 0193a2b4-7c1e-7d2a-9f3e-5a6b7c8d9e0f --height 2.3 -o golem-rigged.glb
   ai-mesh rig golem.glb --basic-animations -o golem-rigged.glb`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runRig(args[0])
+		return runRig(cmd, args[0])
 	},
 }
 
 func init() {
 	rigCmd.Flags().StringVarP(&rigOutput, "output", "o", "rigged.glb", "output file path")
+	rigCmd.Flags().StringVar(&rigSkeleton, "skeleton", provider.DefaultSkeletonTemplate, "skeleton template (use meshyrig for the v1 bone names)")
+	rigCmd.Flags().BoolVar(&rigFingers, "fingers", false, "include finger bones")
 	rigCmd.Flags().Float64Var(&rigHeight, "height", 1.7, "character height in meters; 0 keeps the model's own size")
 	rigCmd.Flags().BoolVar(&rigBasicAnimations, "basic-animations", false, "also save Meshy's walking and running clips next to the output")
 	rigCmd.Flags().StringVarP(&apiKey, "api-key", "k", "", "API key (overrides env var and config)")
@@ -53,7 +56,7 @@ func meshyHost() *provider.Meshy {
 	return provider.Get("meshy").(*provider.Meshy)
 }
 
-func runRig(target string) error {
+func runRig(cmd *cobra.Command, target string) error {
 	m := meshyHost()
 	key, err := resolveKey(m)
 	if err != nil {
@@ -62,11 +65,13 @@ func runRig(target string) error {
 	provider.SetWaitTimeout(time.Duration(timeoutMin) * time.Minute)
 
 	req := &provider.RigRequest{
-		APIKey:          key,
-		HeightMeters:    rigHeight,
-		BasicAnimations: rigBasicAnimations,
+		APIKey:           key,
+		SkeletonTemplate: rigSkeleton,
+		IncludeFingers:   rigFingers,
+		HeightMeters:     rigHeight,
+		BasicAnimations:  rigBasicAnimations,
 		OnSubmit: func(id string) {
-			fmt.Fprintf(os.Stderr, "Submitted meshy rig job %s. Animate it with:\n  ai-mesh animate %s --action <id> -o animated.glb\n", id, id)
+			fmt.Fprintf(cmd.ErrOrStderr(), "Submitted meshy rig job %s. Animate it with:\n  ai-mesh animate %s --action <id> -o animated.glb\n", id, id)
 		},
 	}
 	if strings.HasSuffix(strings.ToLower(target), ".glb") {
@@ -77,8 +82,8 @@ func runRig(target string) error {
 		req.TaskID = target
 	}
 
-	fmt.Fprintf(os.Stderr, "Rigging %s (height %.2f m) ...\n", target, rigHeight)
-	resp, err := m.Rig(context.Background(), req)
+	fmt.Fprintf(cmd.ErrOrStderr(), "Rigging %s (height %.2f m) ...\n", target, rigHeight)
+	resp, err := m.Rig(cmd.Context(), req)
 	if err != nil {
 		return err
 	}
@@ -89,7 +94,7 @@ func runRig(target string) error {
 		return nil
 	}
 	if resp.Walking == nil && resp.Running == nil {
-		fmt.Fprintln(os.Stderr, "Note: Meshy returned no basic walking or running clips")
+		fmt.Fprintln(cmd.ErrOrStderr(), "Note: Meshy returned no basic walking or running clips")
 		return nil
 	}
 	base := rigOutput
